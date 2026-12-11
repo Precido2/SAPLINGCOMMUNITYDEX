@@ -1,0 +1,47 @@
+:root{--bg:#11153f;--surface:#191e55;--line:#2e3585;--ink:#f3f1ff;--dim:#a6abdc;--gold:#f4b728;--up:#7be0b0;--down:#ff8a8a;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:4rem}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.5 "Instrument Sans",system-ui,sans-serif}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.top{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center;padding:1rem clamp(1rem,4vw,3rem);border-bottom:1px solid var(--line)}
+.brand{font:700 1.15rem "Bricolage Grotesque",sans-serif;text-decoration:none;letter-spacing:-.01em}
+.stats{display:flex;gap:1.5rem;color:var(--dim);font-size:.9rem}
+.stats b{color:var(--ink);font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:2rem;padding:2rem clamp(1rem,4vw,3rem)}
+h1{font:700 clamp(1.8rem,3.6vw,2.8rem)/1.05 "Bricolage Grotesque",sans-serif;letter-spacing:-.025em;margin:0 0 1.5rem;max-width:18ch}
+.controls{display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem}
+.tabs{display:flex;gap:.25rem;background:var(--surface);border-radius:999px;padding:.25rem}
+.tabs button{border:0;background:none;color:var(--dim);padding:.4rem .9rem;border-radius:999px;font:inherit;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--gold);color:#241a00;font-weight:600}
+input,select{background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:.5rem .75rem;font:inherit}
+input{flex:1;min-width:180px}
+.notice{background:#2a2250;border-left:3px solid var(--gold);padding:.6rem .9rem;margin:0 0 1rem;color:var(--dim)}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th{text-align:right;font-weight:500;color:var(--dim);padding:.5rem .75rem;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+td{text-align:right;padding:.7rem .75rem;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+tbody tr{cursor:pointer}
+tbody tr:hover,tbody tr[aria-selected=true]{background:var(--surface)}
+.coin{display:flex;gap:.7rem;align-items:center}
+.coin img,.coin .ph{width:32px;height:32px;border-radius:50%;background:var(--line);object-fit:cover;flex:none}
+.coin small{display:block;color:var(--dim)}
+.tag{display:inline-block;font-size:.75rem;padding:.05rem .45rem;border:1px solid var(--line);border-radius:6px;color:var(--dim);margin-left:.4rem}
+.detail{position:sticky;top:1rem;align-self:start;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:1.25rem;min-height:300px}
+.detail h2{font:700 1.5rem "Bricolage Grotesque",sans-serif;margin:0}
+.detail .sub{color:var(--dim);word-break:break-all;font-size:.85rem}
+.price{font:700 2rem "Bricolage Grotesque",sans-serif;margin:.75rem 0 0}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:.5rem 1rem;margin:1rem 0}
+.kv span{color:var(--dim);display:block;font-size:.8rem}
+#chart{height:220px;margin:1rem 0}
+.actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}
+.btn{display:inline-block;padding:.6rem 1rem;border-radius:10px;border:1px solid var(--line);text-decoration:none;font-weight:500}
+.btn.primary{background:var(--gold);border-color:var(--gold);color:#241a00;font-weight:600}
+.trades{width:100%;font-size:.85rem;min-width:0}
+.trades td{padding:.3rem 0;border:0}
+.buy{color:var(--up)}.sell{color:var(--down)}
+.empty{color:var(--dim)}
+footer{padding:2rem clamp(1rem,4vw,3rem);color:var(--dim);font-size:.85rem;border-top:1px solid var(--line);max-width:80ch}
+@media(max-width:900px){main{grid-template-columns:1fr}.detail{position:static}}
+@media(prefers-reduced-motion:no-preference){.detail{transition:opacity .15s}}
