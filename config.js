@@ -1,6 +1,6 @@
 // Edit these to point the frontend at different backends.
 window.DEX_CONFIG = {
-  API: "https://sapling.cash",                 // Sapling's JSON API has no CORS headers: deploy worker/cors-proxy.js and put its URL here
+  API: "https://sapling-dex-proxy.olaleyeprecious20.workers.dev",                 // Sapling's JSON API has no CORS headers: deploy worker/cors-proxy.js and put its URL here
   PROXY: "",                                   // optional alias for API (takes priority if set)
   TERMINAL: "https://sapling.trade/terminal/", // Sapling's own terminal
   COIN_PAGE: "https://sapling.cash/coin/",
