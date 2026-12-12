@@ -47,7 +47,7 @@ Then set `API` and `RPC` in `config.js`. **Redeploy the worker after updating th
 
 The worker is not an open relay: fixed paths and query parameters for Sapling and DexScreener, an RPC method allowlist with parameter validation, request size and time limits, and a per-isolate rate limit. Optional settings:
 
-- `RPC_URL` (secret): your own RPC endpoint.
+- `RPC_URL` (secret): your own RPC endpoint (Helius, Triton...). Tried first; public RPCs are only fallbacks. Set it with `npx wrangler secret put RPC_URL --name sapling-dex-proxy` or in the Cloudflare dashboard under the Worker's Variables and Secrets. It must live on the worker, never in this frontend or in a static host's public env.
 - `ALLOWED_ORIGINS`: comma-separated site origins allowed to call it. Set this in production.
 
 Also add a Cloudflare Rate Limiting rule; the in-worker limiter is best-effort.
