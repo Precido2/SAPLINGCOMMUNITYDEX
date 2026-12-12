@@ -5,5 +5,5 @@ window.DEX_CONFIG = {
   TERMINAL: "https://sapling.trade/terminal/", // Sapling's own terminal
   COIN_PAGE: "https://sapling.cash/coin/",
   JUP: "https://lite-api.jup.ag/swap/v1",     // Jupiter swap API (keyless, rate-limited). Don't put a paid API key in a public frontend.
-  RPC: "https://api.mainnet-beta.solana.com"   // swap to a dedicated RPC (Helius, Triton...) for reliability
+  RPC: "https://sapling-dex-proxy.olaleyeprecious20.workers.dev/rpc"  // relayed by the worker; Solana's public RPC blocks browsers (403)
 };

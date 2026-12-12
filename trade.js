@@ -107,10 +107,11 @@ T.mount = function (c) {
       s.innerHTML = `Sent. <a href="https://solscan.io/tx/${esc(signature)}" target="_blank" rel="noopener">View on Solscan</a>. Waiting for confirmation…`;
       for (let n = 0; n < 20; n++) {
         await new Promise(r => setTimeout(r, 1500));
-        const v = (await rpc("getSignatureStatuses",[[signature]])).value[0];
+        let v; try { v = (await rpc("getSignatureStatuses",[[signature]])).value[0]; } catch { continue; } // a flaky RPC must not report a sent swap as failed
         if (v?.err) throw new Error("The transaction failed on-chain (often slippage). Try a higher slippage.");
         if (v && (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized")) { s.innerHTML = `Done. <a href="https://solscan.io/tx/${esc(signature)}" target="_blank" rel="noopener">View on Solscan</a>.`; break; }
       }
+      if (!/Done\./.test(s.textContent)) s.innerHTML = `Sent. Confirmation is taking a while, so check <a href="https://solscan.io/tx/${esc(signature)}" target="_blank" rel="noopener">Solscan</a> or your wallet history.`;
       refreshSol(); st.bal = await tokenBal(c.mint).catch(()=>st.bal); drawChips();
     } catch (e) { s.textContent = e?.code === 4001 ? "You rejected the request in your wallet." : "Swap failed: " + (e?.message || e); }
     st.busy = false; getQuote();
