@@ -103,9 +103,14 @@ D.cached = (key, ttl, fn) => {
 const base = () => String(CFG.PROXY || CFG.API || "").replace(/\/$/, "");
 D.sap = (p, ttl = 8000) => base() ? D.cached("s" + p, ttl, () => D.fetchJson(base() + p)) : Promise.reject(new Error("API not configured"));
 D.rpc = async (method, params = []) => {
-  const j = await D.fetchJson(CFG.RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), timeout: 12000 })
-    .catch(e => { if (e.status === 403) e.message = "The RPC relay doesn't allow this call yet. Redeploy worker/cors-proxy.js."; throw e; });
-  if (j.error) { const e = new Error(j.error.message || "RPC error"); e.rpc = j.error; throw e; }
+  let j;
+  try { j = await D.fetchJson(CFG.RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), timeout: 12000 }); }
+  catch (e) {
+    console.warn("[rpc]", method, e.message);
+    const x = new Error(e.timeout ? "The network is slow right now. Try again in a moment." : e.status === 429 ? "Too many requests. Wait a few seconds and try again." : "Wallet data is temporarily unavailable. Try again shortly.");
+    x.status = e.status; throw x;
+  }
+  if (j.error) { console.warn("[rpc]", method, j.error); const e = new Error("The network couldn't complete that request. Try again shortly."); e.rpc = j.error; throw e; }
   return j.result;
 };
 

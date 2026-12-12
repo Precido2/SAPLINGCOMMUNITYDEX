@@ -26,7 +26,7 @@ function tokenView(root, mint, term) {
           <div class="ctools"><button data-ct="type" aria-pressed="false" title="Toggle candles and line">Line</button><button data-ct="cur" aria-pressed="true" title="Show prices in USD or ZEC">USD</button><button data-ct="log" aria-pressed="false" title="Logarithmic price scale">Log</button><button data-ct="vol" aria-pressed="true" title="Show volume bars">Vol</button><button data-ct="fit" title="Fit all data">Fit</button><button data-ct="full" title="Full screen">⛶</button></div>
         </div>
         <div class="legend" id="legend" aria-live="off"></div>
-        <div class="chart-wrap"><div id="chart"></div><div class="overlay" id="cov"><div class="skel-chart"></div></div></div>
+        <div class="chart-wrap"><div id="chart"></div><div class="overlay" id="cov"><div class="loading" role="status"><span class="spin"></span><span>Loading chart…</span></div></div></div>
         <p class="hint cnote" id="cnote"></p>
       </div>
       <div class="panel tabs-panel"><div class="tabbar" role="tablist" id="tabbar">${[["trades", "Trades"], ["pools", "Pools & routing"], ["holders", "Top holders"], ["about", "About"]].map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === "trades"}">${l}</button>`).join("")}</div><div id="tabbody" class="tabbody"></div></div>
@@ -63,7 +63,7 @@ function tokenView(root, mint, term) {
   const fmt = { type: "custom", formatter: v => sm(v), minMove: 1e-12 };
   function initChart() {
     const box = $("#chart", root);
-    if (!window.LightweightCharts) { setOverlay(U.err("The chart library didn't load. Check your connection and reload.", false)); return; }
+    if (!window.LightweightCharts) { setOverlay(U.err("The chart couldn't load. Check your connection and reload the page.", false)); return; }
     ch = LightweightCharts.createChart(box, { autoSize: true, layout: { background: { type: "solid", color: "transparent" }, textColor: "#8d9b93", fontFamily: "Geist, system-ui, sans-serif", fontSize: 12 },
       grid: { vertLines: { color: "rgba(255,255,255,.03)" }, horzLines: { color: "rgba(255,255,255,.045)" } }, rightPriceScale: { borderColor: "#222c27", scaleMargins: { top: .08, bottom: .2 } },
       timeScale: { borderColor: "#222c27", timeVisible: true, secondsVisible: false, rightOffset: 4 }, crosshair: { mode: 0, vertLine: { color: "#3b4a42", labelBackgroundColor: "#24302a" }, horzLine: { color: "#3b4a42", labelBackgroundColor: "#24302a" } },
@@ -94,7 +94,7 @@ function tokenView(root, mint, term) {
       if (st.tf === "1m") st.m1 = r.bars;
       setOverlay(r.bars.length ? "" : U.empty("No trades yet", "The chart appears after the first trade."));
       applyData(initial); drawHead();
-    } catch (e) { if (!alive) return; st.chartErr = e; if (!st.bars.length) setOverlay(U.err(e.message === "API not configured" ? "Set API in config.js to load charts." : "Sapling's candle data isn't reachable right now.")); }
+    } catch (e) { if (!alive) return; st.chartErr = e; if (!st.bars.length) setOverlay(U.err("Chart data isn't available right now.")); }
   }
   async function load1m() { try { const r = await D.candles(mint, "1m"); if (alive) { st.m1 = r.bars; drawHead(); } } catch {} }
 
@@ -119,8 +119,8 @@ function tokenView(root, mint, term) {
   function poolsHtml() {
     if (st.pools === undefined) return U.skel(4);
     const termUrl = D.safeUrl(CFG.TERMINAL + mint);
-    if (!st.pools) return `<div class="note">${st.poolsErr ? "Pool data from DexScreener isn't reachable right now." : "DexScreener lists no DEX pools for this coin."} Coins still on Sapling's bonding curve trade through Sapling's terminal, not through a pool. Jupiter can only route coins that have pools.${termUrl ? `<div class="note-links"><a class="btn sm" href="${esc(termUrl)}" target="_blank" rel="noopener noreferrer">Open Sapling terminal</a></div>` : ""}</div>`;
-    return `<p class="hint">Jupiter picks the best route across these pools at quote time. The swap panel shows the route it chose.</p><div class="tw"><table class="dt"><thead><tr><th>DEX</th><th>Pool</th><th class="r">Liquidity</th><th class="r">24h volume</th><th class="r">24h buys / sells</th><th class="r">Price</th></tr></thead><tbody>${st.pools.pools.slice(0, 12).map(p => `<tr><td>${esc(p.dexId || "–")}</td><td>${D.isMint(p.pairAddress) ? `<a href="${esc(D.safeUrl(p.url) || D.ex.acct(p.pairAddress))}" target="_blank" rel="noopener noreferrer">${esc(short(p.pairAddress))}</a>` : "–"} <small class="muted">${esc(p.quoteToken?.symbol || "")}</small></td><td class="r">${usd(p.liquidity?.usd)}</td><td class="r">${usd(p.volume?.h24)}</td><td class="r"><span class="up">${p.txns?.h24?.buys ?? 0}</span> / <span class="down">${p.txns?.h24?.sells ?? 0}</span></td><td class="r">${p.priceUsd ? price(Number(p.priceUsd)) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
+    if (!st.pools) return `<div class="note">${st.poolsErr ? "Pool data isn't available right now." : "No DEX pools are listed for this coin yet."} Coins still on Sapling's bonding curve trade through Sapling's terminal, not through a pool. Jupiter can only route coins that have pools.${termUrl ? `<div class="note-links"><a class="btn sm" href="${esc(termUrl)}" target="_blank" rel="noopener noreferrer">Open Sapling terminal</a></div>` : ""}</div>`;
+    return `<p class="hint">Jupiter picks the best route across these pools at quote time. The swap panel shows the route it chose.</p><div class="tw"><table class="dt"><thead><tr><th>DEX</th><th>Pool</th><th class="r">Liquidity</th><th class="r hm">24h volume</th><th class="r hm">24h buys / sells</th><th class="r hm">Price</th></tr></thead><tbody>${st.pools.pools.slice(0, 12).map(p => `<tr><td>${esc(p.dexId || "–")}</td><td>${D.isMint(p.pairAddress) ? `<a href="${esc(D.safeUrl(p.url) || D.ex.acct(p.pairAddress))}" target="_blank" rel="noopener noreferrer">${esc(short(p.pairAddress))}</a>` : "–"} <small class="muted">${esc(p.quoteToken?.symbol || "")}</small></td><td class="r">${usd(p.liquidity?.usd)}</td><td class="r hm">${usd(p.volume?.h24)}</td><td class="r hm"><span class="up">${p.txns?.h24?.buys ?? 0}</span> / <span class="down">${p.txns?.h24?.sells ?? 0}</span></td><td class="r hm">${p.priceUsd ? price(Number(p.priceUsd)) : "–"}</td></tr>`).join("")}</tbody></table></div>`;
   }
   async function loadHolders() {
     st.holders = undefined; drawTab();
@@ -130,7 +130,7 @@ function tokenView(root, mint, term) {
   }
   function holdersHtml() {
     if (st.holders === undefined) return U.skel(5);
-    if (!st.holders) return U.err(st.holdersErr || "Holder data isn't available.");
+    if (!st.holders) return U.err(st.holdersErr || "Holder data isn't available right now.");
     const sup = st.meta?.supply;
     return `<p class="hint">Largest token accounts by balance. Pools and bonding-curve vaults appear here too, and one wallet can own several accounts. ${c.holders != null ? `Sapling reports ${num(c.holders, 0)} holders in total.` : ""}</p><div class="tw"><table class="dt"><thead><tr><th>#</th><th>Token account</th><th class="r">Balance</th><th class="r">% of supply</th></tr></thead><tbody>${st.holders.map((h, i) => `<tr><td>${i + 1}</td><td><a href="${esc(D.ex.acct(h.addr))}" target="_blank" rel="noopener noreferrer">${esc(short(h.addr, 6, 6))}</a></td><td class="r">${num(h.ui, 2)}</td><td class="r">${sup ? (h.ui / sup * 100).toFixed(2) + "%" : "–"}</td></tr>`).join("")}</tbody></table></div>`;
   }
@@ -165,7 +165,7 @@ function tokenView(root, mint, term) {
   // ---------- events ----------
   root.addEventListener("click", async e => {
     const b = e.target.closest("button,a"); if (!b) return;
-    if (b.dataset.tf) { st.tf = b.dataset.tf; D.store.set("tf", st.tf); root.querySelectorAll("[data-tf]").forEach(x => x.setAttribute("aria-pressed", x === b)); st.bars = []; setOverlay('<div class="skel-chart"></div>'); loadBars(true); }
+    if (b.dataset.tf) { st.tf = b.dataset.tf; D.store.set("tf", st.tf); root.querySelectorAll("[data-tf]").forEach(x => x.setAttribute("aria-pressed", x === b)); st.bars = []; setOverlay(U.spin("Loading chart…")); loadBars(true); }
     else if (b.dataset.ct) { const k = b.dataset.ct;
       if (k === "type") { st.type = st.type === "candles" ? "line" : "candles"; b.textContent = st.type === "candles" ? "Line" : "Candles"; b.setAttribute("aria-pressed", st.type === "line"); applyData(false); }
       else if (k === "cur") { if (!zec() && st.cur === "zec") return D.toast("The ZEC/USD rate isn't available.", { ttl: 2500 }); st.cur = st.cur === "usd" ? "zec" : "usd"; b.textContent = st.cur === "usd" ? "USD" : "ZEC"; applyData(true); }

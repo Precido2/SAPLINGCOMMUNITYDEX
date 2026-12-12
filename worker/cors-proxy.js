@@ -1,19 +1,19 @@
 // Cloudflare Worker for Sapling Community DEX. Three narrow jobs, nothing else:
 //   GET  /api/...   read-only proxy for Sapling's JSON API (Sapling sends no CORS headers)
 //   GET  /ds/...    read-only proxy for DexScreener token/pool lookups
-//   POST /rpc       Solana JSON-RPC relay, restricted to the read methods this app needs plus simulateTransaction
+//   POST /rpc       Solana JSON-RPC relay, restricted to the methods this app needs (reads, simulateTransaction, sendTransaction)
 // It is NOT an open relay: every path, method and parameter shape is allowlisted and validated.
 //
 // Deploy: npx wrangler deploy worker/cors-proxy.js --name sapling-dex-proxy --compatibility-date 2026-01-01
 // Optional settings (Worker -> Settings -> Variables and Secrets):
-//   RPC_URL          secret. Your own RPC endpoint (Helius, Triton...). Falls back to a free public RPC.
+//   RPC_URL          secret. Your own RPC endpoint (Helius, Triton...). Tried first; free public RPCs are used as fallbacks.
 //   ALLOWED_ORIGINS  comma-separated site origins, e.g. "https://dex.example.com,https://you.github.io".
 //                    When set, browsers on other sites are refused. When unset, any origin may call (fine for testing).
 // Also add a Cloudflare Rate Limiting rule for this route: the in-memory limiter below only covers a single isolate.
 
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 const TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
-const SAPLING = "https://sapling.cash", DEXSCREENER = "https://api.dexscreener.com", DEFAULT_RPC = "https://solana-rpc.publicnode.com";
+const SAPLING = "https://sapling.cash", DEXSCREENER = "https://api.dexscreener.com", DEFAULT_RPCS = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://solana.api.onfinality.io/public"];
 const isObj = o => o && typeof o === "object" && !Array.isArray(o);
 const only = (o, keys) => isObj(o) && Object.keys(o).every(k => keys.includes(k));
 
@@ -26,6 +26,7 @@ const RPC = {
   getSignatureStatuses: p => p.length >= 1 && p.length <= 2 && Array.isArray(p[0]) && p[0].length >= 1 && p[0].length <= 5 && p[0].every(s => SIG.test(s)) && (p[1] === undefined || (only(p[1], ["searchTransactionHistory"]) && typeof p[1].searchTransactionHistory === "boolean")),
   getSignaturesForAddress: p => p.length >= 1 && p.length <= 2 && B58.test(p[0]) && (p[1] === undefined || (only(p[1], ["limit", "before"]) && (p[1].limit === undefined || (Number.isInteger(p[1].limit) && p[1].limit >= 1 && p[1].limit <= 50)) && (p[1].before === undefined || SIG.test(p[1].before)))),
   getTransaction: p => p.length === 2 && SIG.test(p[0]) && only(p[1], ["encoding", "maxSupportedTransactionVersion"]) && p[1].encoding === "jsonParsed" && p[1].maxSupportedTransactionVersion === 0,
+  sendTransaction: p => p.length === 2 && typeof p[0] === "string" && p[0].length > 100 && p[0].length <= 2400 && /^[A-Za-z0-9+/=]+$/.test(p[0]) && only(p[1], ["encoding", "skipPreflight", "maxRetries"]) && p[1].encoding === "base64" && p[1].skipPreflight === false && Number.isInteger(p[1].maxRetries) && p[1].maxRetries >= 0 && p[1].maxRetries <= 5,
   simulateTransaction: p => p.length === 2 && typeof p[0] === "string" && p[0].length > 100 && p[0].length <= 4000 && /^[A-Za-z0-9+/=]+$/.test(p[0]) && only(p[1], ["encoding", "sigVerify", "replaceRecentBlockhash", "commitment"]) && p[1].encoding === "base64" && p[1].sigVerify === false && p[1].commitment === "processed"
 };
 const SAP_TABS = new Set(["orchard", "graduating", "new"]), SAP_IV = new Set(["1m", "5m", "15m", "1h", "4h", "1d", "1w"]);
@@ -57,6 +58,24 @@ async function upstream(url, init, cors, ttl) {
   } catch { return out("Upstream timed out or failed", 504, cors); }
 }
 
+// Public RPCs often refuse heavy methods or rate-limit. Try each provider until one gives a usable answer.
+const REFUSED = /not (available|supported|allowed)|disabled|forbidden|rate.?limit|too many|method not found|unauthori[sz]ed|api key/i;
+async function rpcWithFallback(providers, payload, cors) {
+  let last = null;
+  for (const url of providers) {
+    try {
+      const up = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: payload, signal: AbortSignal.timeout(8000) });
+      const text = await up.text();
+      if (up.status === 403 || up.status === 429 || up.status >= 500) { last = { text, status: up.status }; continue; }
+      let j = null; try { j = JSON.parse(text); } catch {}
+      if (!j) { last = { text, status: 502 }; continue; }
+      if (j.error && (REFUSED.test(j.error.message || "") || j.error.code === -32601 || j.error.code === 429)) { last = { text, status: 200 }; continue; }
+      return json(text, 200, cors, { "cache-control": "no-store" });
+    } catch { last = last || { text: "", status: 504 }; }
+  }
+  return last && last.text && last.status === 200 ? json(last.text, 200, cors) : out("RPC providers unavailable", 502, cors);
+}
+
 export default {
   async fetch(req, env) {
     const { h: cors, allowed } = corsFor(req, env), u = new URL(req.url), ip = req.headers.get("cf-connecting-ip") || "unknown";
@@ -73,7 +92,8 @@ export default {
       let b; try { b = JSON.parse(text); } catch { return out("Bad request", 400, cors); }
       if (!isObj(b) || typeof b.method !== "string" || !Object.hasOwn(RPC, b.method) || !Array.isArray(b.params) || !RPC[b.method](b.params)) return out("Method or parameters not allowed", 403, cors);
       // Forward a clean copy: nothing from the client except the validated method and params.
-      return upstream(env.RPC_URL || DEFAULT_RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: b.method, params: b.params }) }, cors, 0);
+      const payload = JSON.stringify({ jsonrpc: "2.0", id: 1, method: b.method, params: b.params }), providers = [env.RPC_URL, ...DEFAULT_RPCS].filter(Boolean);
+      return rpcWithFallback(providers, payload, cors);
     }
     if (req.method !== "GET") return out("Method not allowed", 405, cors);
 

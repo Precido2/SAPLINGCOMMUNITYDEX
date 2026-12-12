@@ -5,7 +5,7 @@ const D = window.DEX, M = D.market, W = D.wallet, { $, esc, short, usd, price, n
 const V = window.Views = window.Views || {};
 const PAL = ["#2f9e66", "#d8a73f", "#4aa3a0", "#7b8fd1", "#c8704f", "#9a7bd1", "#6fbf73", "#6b7a72"];
 const connectCta = (t, x) => U.head(t) + U.empty("Connect a wallet", x, `<button class="btn primary" data-a="wallet">Connect wallet</button>`);
-const rpcHint = e => /relay|allow|403/i.test(e.message) ? "Your proxy worker is out of date. Redeploy worker/cors-proxy.js to enable wallet data." : e.message;
+const rpcHint = e => e.message || "Wallet data is temporarily unavailable. Try again shortly.";
 
 V.portfolio = root => {
   const off = []; let seq = 0, data = null;
@@ -24,8 +24,8 @@ V.portfolio = root => {
       + `<div class="stat-strip"><div><span>Total value</span><b>${usd(p.total)}</b></div><div><span>SOL balance</span><b>${p.sol.toFixed(4)}</b><small>${p.solUsd ? usd(p.sol * p.solUsd) : ""}</small></div><div><span>Tokens held</span><b>${p.rows.length}</b></div><div><span>24h change</span><b>${pc != null ? chg(pc) : "–"}</b><small>${withChg.length ? "priced tokens with 24h data" : "no 24h data"}</small></div></div>
       <div class="split-2"><section class="panel card grow"><header><h2>Holdings</h2></header>${U.table([
         { h: "Token", f: r => `<div class="coin">${D.avatar(r)}<div><b>${esc(r.name)}</b><small>${r.symbol ? "$" + esc(r.symbol) : esc(short(r.mint))}</small></div></div>` },
-        { h: "Balance", cls: "r", f: r => num(r.amount, r.amount < 1 ? 6 : 4) }, { h: "Price", cls: "r", f: r => r.priceUsd != null ? price(r.priceUsd) : U.dash }, { h: "24h", cls: "r", f: r => r.chg != null ? chg(r.chg) : U.dash },
-        { h: "Value", cls: "r", f: r => r.value != null ? usd(r.value) : U.dash }, { h: "Share", cls: "r", f: r => r.value && p.total ? (r.value / p.total * 100).toFixed(1) + "%" : U.dash },
+        { h: "Balance", cls: "r", f: r => num(r.amount, r.amount < 1 ? 6 : 4) }, { h: "Price", cls: "r hm", f: r => r.priceUsd != null ? price(r.priceUsd) : U.dash }, { h: "24h", cls: "r hm", f: r => r.chg != null ? chg(r.chg) : U.dash },
+        { h: "Value", cls: "r", f: r => r.value != null ? usd(r.value) : U.dash }, { h: "Share", cls: "r hm", f: r => r.value && p.total ? (r.value / p.total * 100).toFixed(1) + "%" : U.dash },
         { h: "", f: r => r.native ? "" : r.sap ? `<a class="btn sm" href="#/token/${esc(r.mint)}">Trade</a>` : `<a class="btn sm" href="https://dexscreener.com/solana/${esc(r.mint)}" target="_blank" rel="noopener noreferrer">View</a>` }
       ], rows.map(r => ({ ...r, mint: r.mint })), {}).replace(/<tr tabindex="0" data-href="[^"]*">/g, '<tr>')}
         ${p.unpriced ? `<p class="hint pad">${p.unpriced} token${p.unpriced === 1 ? " has" : "s have"} no price source and ${p.unpriced === 1 ? "is" : "are"} left out of the total.</p>` : ""}${p.truncated ? `<p class="hint pad">Showing the first 200 token accounts.</p>` : ""}</section>

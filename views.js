@@ -6,7 +6,8 @@ const V = window.Views = window.Views || {};
 const U = D.ui = {};
 
 U.head = (t, sub, act = "") => `<div class="phead"><div><h1>${t}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="pact">${act}</div></div>`;
-U.skel = (n = 8) => `<div class="skel-table" aria-hidden="true">${"<i></i>".repeat(n)}</div>`;
+U.spin = (t = "Loading…") => `<div class="loading" role="status"><span class="spin"></span><span>${t}</span></div>`;
+U.skel = (n = 8) => `${U.spin()}<div class="skel-table" aria-hidden="true">${"<i></i>".repeat(Math.min(n, 5))}</div>`;
 U.empty = (t, x, a = "") => `<div class="empty"><b>${t}</b><p>${x}</p>${a}</div>`;
 U.err = (m, retry = true) => `<div class="empty err"><b>Couldn't load this</b><p>${esc(m)}</p>${retry ? `<button class="btn" data-a="retry">Try again</button>` : ""}</div>`;
 U.star = m => `<button class="star ${D.watch.has(m) ? "on" : ""}" data-star="${esc(m)}" aria-label="Toggle watchlist" aria-pressed="${D.watch.has(m)}">★</button>`;
@@ -15,8 +16,8 @@ U.stage = c => `<span class="stage s-${esc(String(c.stage || "x").replace(/[^a-z
 U.dash = '<span class="muted">–</span>';
 U.banner = () => {
   const b = [];
-  if (!M.live && M.loadedAt) b.push(`<div class="note warn"><b>Showing a saved snapshot (11 Dec 2026).</b> Sapling's live API couldn't be reached (${esc(M.error || "unreachable")}). Deploy <code>worker/cors-proxy.js</code> and set <code>API</code> in <code>config.js</code>.</div>`);
-  if (M.live && M.enrichFailed) b.push(`<div class="note warn">Liquidity, pool and 24h change data from DexScreener is unavailable right now. Those columns show a dash.</div>`);
+  if (!M.live && M.loadedAt) b.push(`<div class="note warn"><b>Live data is temporarily unavailable.</b> Showing a saved snapshot from 11 Dec 2026. Prices and balances may be out of date.</div>`);
+  if (M.live && M.enrichFailed) b.push(`<div class="note warn">Liquidity, pool and 24h change data is unavailable right now. Those columns show a dash.</div>`);
   return b.join("");
 };
 U.sortBy = (l, k, dir) => [...l].sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return typeof x === "string" ? dir * x.localeCompare(y) : dir * (x - y); });
@@ -28,13 +29,13 @@ U.COL = {
   price: { h: "Price", sort: "priceUsd", cls: "r", f: c => c.priceUsd != null ? price(c.priceUsd) : U.dash },
   chg: { h: "24h", sort: "chg24", cls: "r", f: c => c.chg24 != null ? chg(c.chg24) : U.dash },
   mc: { h: "Market cap", sort: "mc", cls: "r", f: c => usd(c.mc) },
-  vol: { h: "24h volume", sort: "vol", cls: "r", f: c => usd(c.vol) },
-  liq: { h: "Liquidity", sort: "liq", cls: "r", f: c => c.liq != null ? usd(c.liq) : U.dash },
-  holders: { h: "Holders", sort: "holders", cls: "r", f: c => c.holders != null ? num(c.holders, 0) : U.dash },
-  age: { h: "Age", sort: "ts", cls: "r", f: c => c.ts ? ago(c.ts) : U.dash },
-  stage: { h: "Stage", sort: "stage", f: U.stage },
-  fee: { h: "Holder fee", sort: "fee", cls: "r", f: c => c.fee ? c.fee + "%" : U.dash },
-  tx: { h: "24h trades", sort: "tx24", cls: "r", f: c => c.tx24 ? `<span class="up">${c.buys24 || 0}</span> / <span class="down">${c.sells24 || 0}</span>` : U.dash }
+  vol: { h: "24h volume", sort: "vol", cls: "r hm", f: c => usd(c.vol) },
+  liq: { h: "Liquidity", sort: "liq", cls: "r hm", f: c => c.liq != null ? usd(c.liq) : U.dash },
+  holders: { h: "Holders", sort: "holders", cls: "r hm", f: c => c.holders != null ? num(c.holders, 0) : U.dash },
+  age: { h: "Age", sort: "ts", cls: "r hm", f: c => c.ts ? ago(c.ts) : U.dash },
+  stage: { h: "Stage", sort: "stage", cls: "hm", f: U.stage },
+  fee: { h: "Holder fee", sort: "fee", cls: "r hm", f: c => c.fee ? c.fee + "%" : U.dash },
+  tx: { h: "24h trades", sort: "tx24", cls: "r hm", f: c => c.tx24 ? `<span class="up">${c.buys24 || 0}</span> / <span class="down">${c.sells24 || 0}</span>` : U.dash }
 };
 U.table = (cols, rows, o = {}) => `<div class="tw"><table class="dt"><thead><tr>${cols.map(c => `<th class="${c.cls || ""}" ${c.sort ? `data-sort="${c.sort}" tabindex="0" aria-sort="${o.sort === c.sort ? (o.dir > 0 ? "ascending" : "descending") : "none"}"` : ""}>${c.h}</th>`).join("")}</tr></thead>
   <tbody>${rows.map(r => `<tr tabindex="0" data-href="#/token/${esc(r.mint)}">${cols.map(c => `<td class="${c.cls || ""}">${c.f(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
@@ -90,7 +91,7 @@ V.markets = (root, ctx) => {
       <label class="chk"><input type="checkbox" id="ffee"> Holder fee only</label><label class="chk"><input type="checkbox" id="fw"> Watchlist only</label></div></details>
     <div id="mt"></div>`;
   $("#fs", root).value = F.stage; if (matchMedia("(min-width: 900px)").matches) $("#flt", root).open = true;
-  const cols = [U.COL.star, { h: "", cls: "c-cmp", f: c => `<input type="checkbox" data-cmp="${esc(c.mint)}" aria-label="Select ${esc(c.name)} to compare" ${sel.has(c.mint) ? "checked" : ""}>` }, U.COL.coin, U.COL.price, U.COL.chg, U.COL.mc, U.COL.vol, U.COL.liq, U.COL.holders, U.COL.age, U.COL.stage];
+  const cols = [U.COL.star, { h: "", cls: "c-cmp hm", f: c => `<input type="checkbox" data-cmp="${esc(c.mint)}" aria-label="Select ${esc(c.name)} to compare" ${sel.has(c.mint) ? "checked" : ""}>` }, U.COL.coin, U.COL.price, U.COL.chg, U.COL.mc, U.COL.vol, U.COL.liq, U.COL.holders, U.COL.age, U.COL.stage];
   function draw() {
     $("#bn", root).innerHTML = U.banner();
     if (!M.coins.length) { $("#mt", root).innerHTML = U.skel(10); return; }
@@ -120,8 +121,8 @@ V.markets = (root, ctx) => {
 V.trending = (root, ctx) => {
   const off = [], tabs = [["trending", "Trending"], ["gainers", "Top gainers"], ["losers", "Top losers"], ["active", "Most active"]];
   let tab = tabs.some(t => t[0] === ctx.parts[1]) ? ctx.parts[1] : "trending";
-  root.innerHTML = U.head("Trending", "Trending ranks coins by 24h volume relative to market cap. Gainers, losers and activity use DexScreener's 24h data.") + `<div id="bn"></div><div class="seg wide" role="tablist" id="tt">${tabs.map(([k, l]) => `<button role="tab" data-t="${k}" aria-selected="${k === tab}">${l}</button>`).join("")}</div><div id="tl"></div>`;
-  const colsFor = { trending: [U.COL.star, U.COL.coin, U.COL.price, U.COL.chg, U.COL.mc, U.COL.vol, U.COL.liq, { h: "Vol / cap", cls: "r", f: c => (trend(c) * 100).toFixed(1) + "%" }], gainers: null, losers: null, active: null };
+  root.innerHTML = U.head("Trending", "Trending ranks coins by 24h volume relative to market cap. Gainers, losers and activity use 24h market data.") + `<div id="bn"></div><div class="seg wide" role="tablist" id="tt">${tabs.map(([k, l]) => `<button role="tab" data-t="${k}" aria-selected="${k === tab}">${l}</button>`).join("")}</div><div id="tl"></div>`;
+  const colsFor = { trending: [U.COL.star, U.COL.coin, U.COL.price, U.COL.chg, U.COL.mc, U.COL.vol, U.COL.liq, { h: "Vol / cap", cls: "r hm", f: c => (trend(c) * 100).toFixed(1) + "%" }], gainers: null, losers: null, active: null };
   const std = [U.COL.star, U.COL.coin, U.COL.price, U.COL.chg, U.COL.mc, U.COL.vol, U.COL.liq, U.COL.tx];
   function draw() {
     $("#bn", root).innerHTML = U.banner();

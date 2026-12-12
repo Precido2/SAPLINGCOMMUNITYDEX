@@ -35,7 +35,7 @@ async function route() {
   const r = parse(); if (!r) return; if (!r.parts.length) r.parts = ["trade"];
   const name = r.parts[0], V = window.Views;
   try { cleanup?.(); } catch (e) { console.error(e); } cleanup = null;
-  const el = document.createElement("div"); el.className = "view v-" + name; main.replaceChildren(el);
+  const el = document.createElement("div"); el.className = "view v-" + name; el.innerHTML = U.spin(); main.replaceChildren(el);
   const navKey = name === "token" || name === "compare" ? "markets" : name;
   document.querySelectorAll("[data-nav]").forEach(a => a.toggleAttribute("aria-current", a.dataset.nav === navKey));
   if (current !== name || name !== "trade") window.scrollTo(0, 0); current = name;
@@ -43,7 +43,8 @@ async function route() {
   if (!NAV.some(n => n[0] === name) && !["token", "compare"].includes(name)) { el.innerHTML = U.empty("Page not found", "That address doesn't match anything here.", `<a class="btn primary" href="#/trade">Open the terminal</a>`); return; }
   const my = ++tok;
   try {
-    if (!V[name] && LAZY[name]) { el.innerHTML = U.skel(6); await D.lazy(LAZY[name]); if (my !== tok) return; el.innerHTML = ""; }
+    if (!V[name] && LAZY[name]) { await D.lazy(LAZY[name]); if (my !== tok) return; }
+    el.innerHTML = "";
     cleanup = V[name](el, r) || null;
   } catch (e) { console.error(e); if (my === tok) el.innerHTML = U.err(e.message || "Something went wrong rendering this page."); }
   main.focus({ preventScroll: true });

@@ -125,7 +125,7 @@ T.mount = function (c, host) {
     } catch (e) {
       if (my !== st.seq || st.destroyed) return;
       st.quote = null;
-      if (isNoRoute(e.message)) st.noRoute = true; else st.err = e.status === 429 ? "Jupiter is rate-limiting quotes. Wait a few seconds." : e.timeout ? "Quote timed out. Retrying shortly." : "Couldn't get a quote from Jupiter. Check your connection.";
+      if (isNoRoute(e.message)) st.noRoute = true; else st.err = e.status === 429 ? "Too many quote requests. Wait a few seconds." : e.timeout ? "Quote timed out. Retrying shortly." : "Couldn't get a quote. Check your connection and try again.";
     }
     drawQuote(); go();
   }
@@ -190,7 +190,7 @@ T.mount = function (c, host) {
     if (Date.now() - p.builtAt > 45000) { closeModal(); st.sending = st.busy = false; st.quote = null; $("#status").innerHTML = `<p class="err">That transaction expired while you reviewed it. Review again for a fresh one.</p>`; getQuote(); return; }
     closeModal(); st.busy = true; st.quote = null; go(); track("wallet", "Waiting for your approval in the wallet…");
     let sig;
-    try { ({ signature: sig } = await W.provider.signAndSendTransaction(p.tx)); }
+    try { sig = await W.submit(p.tx); }
     catch (e) { st.sending = st.busy = false; if (W.rejected(e)) $("#status").innerHTML = `<p class="muted">You rejected the request in your wallet. Nothing was sent.</p>`; else { $("#status").innerHTML = `<p class="err">${esc("The wallet couldn't send it: " + (e?.message || e))}</p>`; D.toast("Swap not sent", { type: "error" }); } getQuote(); return; }
     const link = D.ex.tx(sig), rec = { sig, ts: Date.now(), side: p.buy ? "buy" : "sell", mint: c.mint, symbol: c.symbol, pay: `${fromRaw(p.quote.inAmount, p.buy ? 9 : st.dec)} ${p.buy ? "SOL" : "$" + c.symbol}`, recv: `${fromRaw(p.quote.outAmount, p.buy ? st.dec : 9)} ${p.buy ? "$" + c.symbol : "SOL"} (quoted)`, wallet: p.pub, status: "submitted" };
     logTx(rec); track("sent", "Submitted. Waiting for confirmation…", link); D.toast("Swap submitted", { href: link, linkText: "Explorer", ttl: 4000 });
@@ -232,6 +232,6 @@ T.mount = function (c, host) {
 
   drawSettings(); drawSide(); drawQuote(); go();
   D.solUsd().then(v => { st.solUsd = v; drawQuote(); });
-  D.tokenMeta(c.mint).then(m => { st.dec = m.dec; drawSide(); loadBal(); }).catch(() => { st.err = "Couldn't read token info from the RPC. Try again shortly."; drawQuote(); });
+  D.tokenMeta(c.mint).then(m => { st.dec = m.dec; drawSide(); loadBal(); }).catch(() => { st.err = "Couldn't load token info. Try again shortly."; drawQuote(); });
 };
 })();
