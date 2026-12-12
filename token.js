@@ -192,7 +192,7 @@ function tokenView(root, mint, term) {
   loadBars(true); load1m(); loadTrades(); loadPools();
   D.tokenMeta(mint).then(m => { st.meta = m; drawHead(); }).catch(() => {});
   off.push(D.on("market", () => { const n = D.coin(mint); if (n) { c = n; } drawHead(); drawList(); }), D.on("alerts", () => !$("#alertbox", root).hidden && drawAlerts()));
-  timers.push(setInterval(() => { if (!D.visible()) return; loadBars(false); loadTrades(); }, 12000));
+  timers.push(setInterval(() => { if (!D.visible() || !root.isConnected) return; loadBars(false); loadTrades(); }, 12000));
   return () => { alive = false; timers.forEach(clearInterval); off.forEach(f => f()); window.Trade.unmount(); };
 }
 

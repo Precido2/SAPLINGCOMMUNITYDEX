@@ -56,6 +56,8 @@ Also add a Cloudflare Rate Limiting rule; the in-worker limiter is best-effort.
 
 On the Buy panel, **Pay with ZEC (Zodl)** swaps ZEC to SOL through NEAR Intents (1Click) and delivers the SOL to the connected Solana wallet. The Jupiter buy then continues from that SOL. Flow: enter ZEC amount and a transparent refund address, then send exactly that amount to the one-time deposit address (QR is a `zcash:` payment URI Zodl can scan). The app polls the swap until the SOL arrives.
 
+- **Auto-buy:** tick the box in the ZEC dialog and, when the SOL arrives, the app builds the Jupiter buy and asks your wallet to approve it (a wallet always needs your approval; nothing is spent without it). It skips the buy and tells you why if price impact is 5% or more, the coin has no route, or the wallet isn't connected. An order from a previous session never spends on its own: it waits for **Approve buy**.
+- **Progress is saved:** every order is stored in the browser and tracked in the background. Closing the dialog, switching pages or reloading keeps it. Follow it in the **Activity** pill (bottom right, above the tab bar on phones) and under Transactions → ZEC orders. Swaps submitted from the app that never reported back are re-checked on the next visit.
 - Needs the updated worker (`POST /oneclick/quote`, `GET /oneclick/status`). The worker fixes assets (ZEC to SOL), slippage and deadline itself and validates every field.
 - Optional worker secret `ONECLICK_JWT` (1Click API token) for lower fees. Keep it in the worker only.
 - The deposit address is transparent, so the ZEC payment is public on the Zcash chain. The app checks that the returned quote matches the requested amount, recipient and assets before showing an address.

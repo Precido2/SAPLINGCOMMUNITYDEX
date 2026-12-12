@@ -33,6 +33,7 @@ async function watchTx(sig, lastValid, onState) {
 }
 
 T.unmount = () => { if (T._off) { T._off(); T._off = null; } };
+T.util = { watchTx, prioParam, chainErr, logTx, RESERVE }; // shared with the ZEC auto-buy engine
 T.mount = function (c, host) {
   T.unmount(); host = host || D.$("#trade"); T.coin = c; if (!host || !c) return;
   const S0 = D.settings.get(), fee = c.fee || 0, $ = s => root.querySelector(s);
@@ -213,7 +214,7 @@ T.mount = function (c, host) {
     else if (b.dataset.a === "max") { if (buy()) { if (W.sol != null) { $("#amt").value = Math.max(0, Math.floor((W.sol - RESERVE) * 1e6) / 1e6).toString(); getQuote(); } } else if (st.bal != null && st.dec != null) { $("#amt").value = rawStr(st.bal, st.dec); getQuote(); } }
     else if (b.dataset.a === "adv") { const a = $("#adv"); a.hidden = !a.hidden; b.setAttribute("aria-expanded", String(!a.hidden)); }
     else if (b.dataset.a === "pick") D.emit("search:open");
-    else if (b.dataset.a === "zec") window.Zec?.open({ coin: c, onDone: got => { const sol = got != null ? Math.max(0, Math.floor((Math.min(got, W.sol ?? got) - RESERVE) * 1e6) / 1e6) : 0; if (sol > 0) { $("#amt").value = String(sol); getQuote(); } W.refresh(); } });
+    else if (b.dataset.a === "zec") window.Zec?.open({ coin: c });
     else if (b.dataset.sl) { st.slip = Number(b.dataset.sl); drawSettings(); getQuote(); }
     else if (b.id === "go") { if (b.dataset.act === "connect") W.openMenu(); else if (b.dataset.act === "review") review(); }
   });
@@ -225,7 +226,7 @@ T.mount = function (c, host) {
   $("#sim").addEventListener("change", e => { D.settings.set({ simulate: e.target.checked }); st.cfg = D.settings.get(); });
   off.push(D.on("wallet", () => { loadBal(); drawBal(); go(); }));
   const tick = setInterval(() => { // quotes go stale quickly on thin coins: refresh while idle and show the countdown
-    if (!D.visible() || st.busy || st.reviewing || !st.quote) return;
+    if (!D.visible() || !root.isConnected || st.busy || st.reviewing || !st.quote) return;
     const a = Math.floor((Date.now() - st.quoteAt) / 1000), el = $("#age"); if (el) el.textContent = a >= 15 ? "Refreshing quote…" : `Quote refreshes in ${15 - a}s`;
     if (a >= 15) getQuote(true);
   }, 1000);
