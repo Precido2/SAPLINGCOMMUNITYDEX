@@ -5,7 +5,7 @@ const S = { tab:"all", q:"", sort:"mc", coins:[], zecUsd:0, sel:null, chart:null
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const usd = n => n == null ? "–" : n >= 1e6 ? "$"+(n/1e6).toFixed(2)+"M" : n >= 1e3 ? "$"+(n/1e3).toFixed(1)+"K" : "$"+Number(n).toFixed(n < 10 ? 2 : 0);
 const short = m => m.slice(0,4)+"…"+m.slice(-4);
-const get = p => fetch((CFG.PROXY||"") + CFG.API + p).then(r => { if(!r.ok) throw new Error(r.status); return r.json(); });
+const get = p => fetch((CFG.PROXY||CFG.API) + p).then(r => { if(!r.ok) throw new Error(r.status); return r.json(); });
 const notice = t => { const n=$("#notice"); n.hidden=!t; n.textContent=t||""; };
 
 // Sapling returns amounts as strings in base units; ZEC has 8 decimals.
@@ -29,7 +29,7 @@ async function load() {
   } catch (e) {
     S.zecUsd = DEX_SAMPLE.zecUsd;
     S.coins = DEX_SAMPLE.coins.map(norm);
-    notice("Showing a saved snapshot. The browser couldn't reach Sapling's live API (usually CORS). Set PROXY in config.js to fix this.");
+    notice("Showing a saved snapshot. The browser couldn't reach Sapling's live API (usually CORS). Deploy worker/cors-proxy.js and set API in config.js to fix this.");
   }
   render();
   const m = location.hash.slice(1);
@@ -68,7 +68,9 @@ async function select(mint) {
     <a class="btn" target="_blank" rel="noopener" href="${esc(CFG.COIN_PAGE+mint)}">Coin page</a>
     <a class="btn" target="_blank" rel="noopener" href="https://dexscreener.com/solana/${esc(mint)}">DexScreener</a>
     <a class="btn" target="_blank" rel="noopener" href="https://solscan.io/account/${esc(mint)}">Solscan</a></div>
+    <div id="trade"></div>
     <h3>Recent trades</h3><table class="trades" id="trades"><tbody><tr><td class="empty">Loading…</td></tr></tbody></table>`;
+  if (window.Trade) Trade.mount(c);
   try {
     const cd = await get(`/api/coins/${mint}/candles?interval=1m`);
     if (S.sel!==mint) return;

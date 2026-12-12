@@ -1,7 +1,9 @@
-// Edit these to point the frontend at a different backend or a CORS proxy.
+// Edit these to point the frontend at different backends.
 window.DEX_CONFIG = {
-  API: "https://sapling.cash",                 // Sapling public JSON API (undocumented, may change)
-  PROXY: "",                                   // e.g. "https://your-worker.workers.dev/?u=" if the browser is blocked by CORS
-  TERMINAL: "https://sapling.trade/terminal/", // where swaps are executed
-  COIN_PAGE: "https://sapling.cash/coin/"
+  API: "https://sapling.cash",                 // Sapling's JSON API has no CORS headers: deploy worker/cors-proxy.js and put its URL here
+  PROXY: "",                                   // optional alias for API (takes priority if set)
+  TERMINAL: "https://sapling.trade/terminal/", // Sapling's own terminal
+  COIN_PAGE: "https://sapling.cash/coin/",
+  JUP: "https://lite-api.jup.ag/swap/v1",     // Jupiter swap API (keyless, rate-limited). Don't put a paid API key in a public frontend.
+  RPC: "https://api.mainnet-beta.solana.com"   // swap to a dedicated RPC (Helius, Triton...) for reliability
 };
