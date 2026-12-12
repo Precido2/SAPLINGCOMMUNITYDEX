@@ -64,6 +64,30 @@ async function upstream(url, init, cors, ttl) {
   } catch { return out("Upstream timed out or failed", 504, cors); }
 }
 
+// DexScreener throttles shared Cloudflare egress IPs, so answers are cached (fresh for 2 minutes) and the last good copy is
+// served for up to 30 minutes if DexScreener answers 429 or fails. The browser only sees an error when there is nothing cached.
+const DS_FRESH = 120, DS_STALE = 1800;
+async function dsLookup(list, cors, ctx) {
+  const key = new Request("https://ds-cache.invalid/" + list.join(",")), cache = typeof caches !== "undefined" ? caches.default : null;
+  const hit = cache ? await cache.match(key) : null, age = hit ? (Date.now() - Number(hit.headers.get("x-cached-at") || 0)) / 1000 : Infinity;
+  const serve = (r, stale) => new Response(r.body, { status: 200, headers: { ...cors, "content-type": "application/json", "cache-control": "public, max-age=30", ...(stale ? { "x-stale": "1" } : {}) } });
+  if (hit && age < DS_FRESH) return serve(hit.clone(), false);
+  try {
+    const up = await fetch(`${DEXSCREENER}/tokens/v1/solana/${list.join(",")}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    if (up.ok) {
+      const body = await up.arrayBuffer();
+      if (body.byteLength > 2_000_000) return out("Upstream response too large", 502, cors);
+      if (cache) ctx?.waitUntil(cache.put(key, new Response(body, { headers: { "content-type": "application/json", "x-cached-at": String(Date.now()), "cache-control": `public, max-age=${DS_STALE}` } })));
+      return json(body, 200, cors, { "cache-control": "public, max-age=30" });
+    }
+    if (hit && age < DS_STALE) return serve(hit.clone(), true);
+    return out(up.status === 429 ? "Upstream is rate limiting right now" : "Upstream error", up.status === 429 ? 429 : 502, cors, up.status === 429 ? { "retry-after": "60" } : {});
+  } catch {
+    if (hit && age < DS_STALE) return serve(hit.clone(), true);
+    return out("Upstream timed out or failed", 504, cors);
+  }
+}
+
 // Public RPCs often refuse heavy methods or rate-limit. Try each provider until one gives a usable answer.
 const REFUSED = /not (available|supported|allowed)|disabled|forbidden|rate.?limit|too many|method not found|unauthori[sz]ed|api key/i;
 async function rpcWithFallback(providers, payload, cors) {
@@ -83,7 +107,7 @@ async function rpcWithFallback(providers, payload, cors) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const { h: cors, allowed } = corsFor(req, env), u = new URL(req.url), ip = req.headers.get("cf-connecting-ip") || "unknown";
     if (req.method === "OPTIONS") return new Response(null, { status: allowed ? 204 : 403, headers: cors });
     if (!allowed) return out("Origin not allowed", 403, cors);
@@ -123,7 +147,7 @@ export default {
     if (ds) {
       const list = ds[1].split(",");
       if (list.length < 1 || list.length > 30 || !list.every(a => B58.test(a))) return out("Bad token list", 400, cors);
-      return upstream(`${DEXSCREENER}/tokens/v1/solana/${list.join(",")}`, { headers: { accept: "application/json" } }, cors, 20);
+      return dsLookup(list.slice().sort(), cors, ctx);
     }
 
     // ---- Sapling API (read-only, fixed shapes) ----

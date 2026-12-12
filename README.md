@@ -52,6 +52,14 @@ The worker is not an open relay: fixed paths and query parameters for Sapling an
 
 Also add a Cloudflare Rate Limiting rule; the in-worker limiter is best-effort.
 
+## Swap panel and layout
+
+- Glass swap card with animated Buy/Sell tabs, token chips (Solana, Zcash and coin logos; coin logos come only from Sapling or DexScreener metadata with initials as fallback), balances, 25/50/75/MAX shortcuts, a direction button, USD values from the live SOL price and the coin's market price when known, and an expandable details section (rate, estimated output, minimum received, slippage, price impact, network fee, route, quote countdown). A platform fee row appears only if a quote reports one. Nothing is estimated beyond what Jupiter's quote returns.
+- Swap settings (slippage presets and custom value, priority fee, direct routes, simulate first) open as a sheet inside the card. The token selector searches Sapling coins by name, ticker or pasted mint and shows recents, balances and prices. Pay-with-ZEC is a first-class payment method next to SOL.
+- The main button follows real state: connect, enter amount, insufficient balance, fetching quote, review, confirm in wallet, pending, successful (only after on-chain confirmation) and failed.
+- Hamburger: on screens 1100px and wider it collapses and reopens the sidebar (remembered); below that it opens a drawer with a backdrop (Escape or tap outside closes it).
+- DexScreener lookups are cached per coin for 3 minutes, sent 30 at a time and 2 at a time, and pause for a minute after a 429. The worker caches answers and serves the last good copy if DexScreener throttles (redeploy the worker to get this).
+
 ## Pay with ZEC (Zodl)
 
 On the Buy panel, **Pay with ZEC (Zodl)** swaps ZEC to SOL through NEAR Intents (1Click) and delivers the SOL to the connected Solana wallet. The Jupiter buy then continues from that SOL. Flow: enter ZEC amount and a transparent refund address, then send exactly that amount to the one-time deposit address (QR is a `zcash:` payment URI Zodl can scan). The app polls the swap until the SOL arrives.

@@ -23,7 +23,24 @@ D.lazy = f => lazyP[f] ||= new Promise((res, rej) => { const s = document.create
 // ---------- nav ----------
 $("#nav").innerHTML = NAV.map(([k, l, i]) => `<a href="#/${k}" data-nav="${k}">${i}<span>${l}</span></a>`).join("");
 $("#bnav").innerHTML = [["trade", "Trade"], ["markets", "Markets"], ["watchlist", "Watchlist"], ["portfolio", "Portfolio"]].map(([k, l]) => `<a href="#/${k}" data-nav="${k}">${NAV.find(n => n[0] === k)[2]}<span>${l}</span></a>`).join("") + `<button data-a="menu" aria-label="More">${ico('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>More</span></button>`;
-const drawer = open => { document.body.classList.toggle("drawer", open); $("#scrim").hidden = !open; };
+// Menu: on laptops/desktops the hamburger collapses and reopens the sidebar (remembered); below 1100px it opens a drawer with a backdrop.
+const mq = matchMedia("(min-width: 1100px)"), side = $("#side"); let collapsed = !!D.store.get("sideOff", false);
+const menuBtns = () => document.querySelectorAll('[data-a="menu"]');
+function syncMenu() {
+  const desk = mq.matches, open = desk ? !collapsed : document.body.classList.contains("drawer");
+  document.body.classList.toggle("side-off", desk && collapsed); if (desk) document.body.classList.remove("drawer");
+  side.inert = !open; $("#scrim").hidden = desk || !open;
+  menuBtns().forEach(b => { b.setAttribute("aria-expanded", String(open)); b.setAttribute("aria-controls", "side"); if (b.classList.contains("menu-btn")) { b.setAttribute("aria-label", open ? "Close menu" : "Open menu"); b.title = open ? "Close menu" : "Open menu"; } });
+}
+function toggleMenu() {
+  if (mq.matches) { collapsed = !collapsed; D.store.set("sideOff", collapsed); syncMenu(); return; }
+  const open = !document.body.classList.contains("drawer"); document.body.classList.toggle("drawer", open); syncMenu();
+  if (open) side.querySelector("a[aria-current], #nav a")?.focus({ preventScroll: true }); else document.querySelector(".menu-btn")?.focus({ preventScroll: true });
+}
+const closeDrawer = () => { if (document.body.classList.contains("drawer")) { document.body.classList.remove("drawer"); syncMenu(); } };
+mq.addEventListener?.("change", () => { document.body.classList.remove("drawer"); syncMenu(); });
+
+syncMenu();
 
 // ---------- router ----------
 // Views are kept alive when you leave them (DOM detached, state and timers intact) so switching tabs doesn't reload
@@ -46,7 +63,7 @@ const parse = () => {
 function chrome(name) {
   const navKey = name === "token" || name === "compare" ? "markets" : name;
   document.querySelectorAll("[data-nav]").forEach(a => a.toggleAttribute("aria-current", a.dataset.nav === navKey));
-  document.title = (NAV.find(n => n[0] === name)?.[1] || "Sapling Community DEX") + " · Sapling Community DEX"; drawer(false);
+  document.title = (NAV.find(n => n[0] === name)?.[1] || "Sapling Community DEX") + " · Sapling Community DEX"; closeDrawer();
 }
 async function route() {
   const r = parse(); if (!r) return; if (!r.parts.length) r.parts = ["trade"];
@@ -75,7 +92,7 @@ document.addEventListener("click", e => {
   const s = e.target.closest("[data-star]");
   if (s) { e.stopPropagation(); const m = s.dataset.star, on = D.watch.toggle(m); document.querySelectorAll(`[data-star="${CSS.escape(m)}"]`).forEach(b => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); D.toast(on ? "Added to watchlist" : "Removed from watchlist", { ttl: 1600 }); return; }
   const a = e.target.closest("[data-a]")?.dataset.a;
-  if (a === "menu") return drawer(true); if (a === "menu-close") return drawer(false);
+  if (a === "menu") return toggleMenu(); if (a === "menu-close") return closeDrawer();
   if (a === "wallet") return W.openMenu();
   if (a === "retry") return D.emit("rerender");
   const tr = e.target.closest("tr[data-href]"); if (tr && !e.target.closest("a,button,input,select,label")) location.hash = tr.dataset.href;
@@ -83,10 +100,10 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Enter") { const tr = e.target.closest?.("tr[data-href]"); if (tr && e.target === tr) location.hash = tr.dataset.href; }
-  if (e.key === "Escape") { drawer(false); closeSearch(); }
+  if (e.key === "Escape") { closeDrawer(); closeSearch(); }
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !document.activeElement?.isContentEditable) { e.preventDefault(); $("#gs").focus(); }
 });
-D.on("search:open", () => { drawer(false); $("#gs").focus(); $("#gs").select(); });
+D.on("search:open", () => { closeDrawer(); $("#gs").focus(); $("#gs").select(); });
 
 // ---------- global search ----------
 const gs = $("#gs"), gr = $("#gsr"); let items = [], hi = -1;
