@@ -52,6 +52,14 @@ The worker is not an open relay: fixed paths and query parameters for Sapling an
 
 Also add a Cloudflare Rate Limiting rule; the in-worker limiter is best-effort.
 
+## Pay with ZEC (Zodl)
+
+On the Buy panel, **Pay with ZEC (Zodl)** swaps ZEC to SOL through NEAR Intents (1Click) and delivers the SOL to the connected Solana wallet. The Jupiter buy then continues from that SOL. Flow: enter ZEC amount and a transparent refund address, then send exactly that amount to the one-time deposit address (QR is a `zcash:` payment URI Zodl can scan). The app polls the swap until the SOL arrives.
+
+- Needs the updated worker (`POST /oneclick/quote`, `GET /oneclick/status`). The worker fixes assets (ZEC to SOL), slippage and deadline itself and validates every field.
+- Optional worker secret `ONECLICK_JWT` (1Click API token) for lower fees. Keep it in the worker only.
+- The deposit address is transparent, so the ZEC payment is public on the Zcash chain. The app checks that the returned quote matches the requested amount, recipient and assets before showing an address.
+
 ## Security notes
 
 - Non-custodial: Jupiter builds transactions, the wallet signs and sends them. No keys or seed phrases are handled or stored.

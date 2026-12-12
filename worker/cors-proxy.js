@@ -2,11 +2,13 @@
 //   GET  /api/...   read-only proxy for Sapling's JSON API (Sapling sends no CORS headers)
 //   GET  /ds/...    read-only proxy for DexScreener token/pool lookups
 //   POST /rpc       Solana JSON-RPC relay, restricted to the methods this app needs (reads, simulateTransaction, sendTransaction)
+//   POST /oneclick/quote, GET /oneclick/status   ZEC -> SOL via NEAR Intents 1Click (pay from a Zcash wallet such as Zodl)
 // It is NOT an open relay: every path, method and parameter shape is allowlisted and validated.
 //
 // Deploy: npx wrangler deploy worker/cors-proxy.js --name sapling-dex-proxy --compatibility-date 2026-01-01
 // Optional settings (Worker -> Settings -> Variables and Secrets):
 //   RPC_URL          secret. Your own RPC endpoint (Helius, Triton...). Tried first; free public RPCs are used as fallbacks.
+//   ONECLICK_JWT     secret, optional. 1Click API token (lowers swap fees). Never put it in the frontend.
 //   ALLOWED_ORIGINS  comma-separated site origins, e.g. "https://dex.example.com,https://you.github.io".
 //                    When set, browsers on other sites are refused. When unset, any origin may call (fine for testing).
 // Also add a Cloudflare Rate Limiting rule for this route: the in-memory limiter below only covers a single isolate.
@@ -14,6 +16,10 @@
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 const TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
 const SAPLING = "https://sapling.cash", DEXSCREENER = "https://api.dexscreener.com", DEFAULT_RPCS = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://solana.api.onfinality.io/public"];
+// ---- ZEC -> SOL through NEAR Intents 1Click. The browser never chooses assets, fees or deadlines: the worker builds the request. ----
+const ONECLICK = "https://1click.chaindefuser.com/v0", ZEC_ASSET = "nep141:zec.omft.near", SOL_ASSET = "nep141:sol.omft.near";
+const ZT = /^t[13][1-9A-HJ-NP-Za-km-z]{33}$/, DRY_REFUND = "t1bm3PxAxhyE79pBiqdnekHk9yjQa1xzapz";
+const oneclickHeaders = env => ({ "content-type": "application/json", accept: "application/json", ...(env.ONECLICK_JWT ? { authorization: "Bearer " + env.ONECLICK_JWT } : {}) });
 const isObj = o => o && typeof o === "object" && !Array.isArray(o);
 const only = (o, keys) => isObj(o) && Object.keys(o).every(k => keys.includes(k));
 
@@ -94,6 +100,21 @@ export default {
       // Forward a clean copy: nothing from the client except the validated method and params.
       const payload = JSON.stringify({ jsonrpc: "2.0", id: 1, method: b.method, params: b.params }), providers = [env.RPC_URL, ...DEFAULT_RPCS].filter(Boolean);
       return rpcWithFallback(providers, payload, cors);
+    }
+    // ---- ZEC -> SOL (NEAR Intents 1Click) ----
+    if (u.pathname === "/oneclick/quote") {
+      if (req.method !== "POST") return out("Method not allowed", 405, cors);
+      if (Number(req.headers.get("content-length") || 0) > 2048) return out("Request too large", 413, cors);
+      let b; try { const t = await req.text(); if (t.length > 2048) return out("Request too large", 413, cors); b = JSON.parse(t); } catch { return out("Bad request", 400, cors); }
+      if (!only(b, ["dry", "amountZat", "recipient", "refundTo"]) || typeof b.dry !== "boolean" || !/^[1-9]\d{4,10}$/.test(String(b.amountZat)) || !B58.test(b.recipient || "") || (b.refundTo !== undefined && !ZT.test(b.refundTo)) || (!b.dry && !b.refundTo)) return out("Bad quote request", 400, cors);
+      const body = { dry: b.dry, swapType: "EXACT_INPUT", slippageTolerance: 100, originAsset: ZEC_ASSET, depositType: "ORIGIN_CHAIN", destinationAsset: SOL_ASSET, amount: String(b.amountZat), refundTo: b.refundTo || DRY_REFUND, refundType: "ORIGIN_CHAIN", recipient: b.recipient, recipientType: "DESTINATION_CHAIN", deadline: new Date(Date.now() + 2 * 3600 * 1000).toISOString(), depositMode: "SIMPLE", appFees: [] };
+      return upstream(ONECLICK + "/quote", { method: "POST", headers: oneclickHeaders(env), body: JSON.stringify(body) }, cors, 0);
+    }
+    if (u.pathname === "/oneclick/status") {
+      if (req.method !== "GET") return out("Method not allowed", 405, cors);
+      const a = u.searchParams.get("depositAddress") || "";
+      if (!ZT.test(a)) return out("Bad deposit address", 400, cors);
+      return upstream(ONECLICK + "/status?depositAddress=" + a, { headers: oneclickHeaders(env) }, cors, 0);
     }
     if (req.method !== "GET") return out("Method not allowed", 405, cors);
 

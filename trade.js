@@ -54,6 +54,7 @@ T.mount = function (c, host) {
     <div class="chips" id="chips"></div>
     <div class="field out"><div class="field-top"><span>You receive (estimate)</span></div><div class="field-row"><output id="outv">–</output><span class="unit" id="outunit">$${esc(c.symbol)}</span></div><div class="sub" id="usdout"></div></div>
     <div id="quote" class="qd" aria-live="polite"></div><div id="warn"></div>
+    <button class="btn zec-btn" id="zecbtn" data-a="zec" type="button">Pay with ZEC (Zodl)</button>
     <button class="btn primary wide" id="go" disabled>Enter an amount</button>
     <div id="status" aria-live="polite"></div>`;
 
@@ -73,7 +74,7 @@ T.mount = function (c, host) {
   function drawSide() {
     $("#inlbl").textContent = buy() ? "You pay" : "You sell"; $("#inunit").textContent = buy() ? "SOL" : sym; $("#outunit").textContent = buy() ? sym : "SOL";
     $("#chips").innerHTML = buy() ? [0.1, 0.5, 1, 2].map(v => `<button data-v="${v}">${v} SOL</button>`).join("") : [25, 50, 75, 100].map(p => `<button data-p="${p}">${p === 100 ? "Max" : p + "%"}</button>`).join("");
-    drawBal();
+    $("#zecbtn").hidden = !buy() || !window.Zec; drawBal();
   }
   function drawBal() {
     const b = $("#bal"); b.disabled = !W.pub;
@@ -212,6 +213,7 @@ T.mount = function (c, host) {
     else if (b.dataset.a === "max") { if (buy()) { if (W.sol != null) { $("#amt").value = Math.max(0, Math.floor((W.sol - RESERVE) * 1e6) / 1e6).toString(); getQuote(); } } else if (st.bal != null && st.dec != null) { $("#amt").value = rawStr(st.bal, st.dec); getQuote(); } }
     else if (b.dataset.a === "adv") { const a = $("#adv"); a.hidden = !a.hidden; b.setAttribute("aria-expanded", String(!a.hidden)); }
     else if (b.dataset.a === "pick") D.emit("search:open");
+    else if (b.dataset.a === "zec") window.Zec?.open({ coin: c, onDone: got => { const sol = got != null ? Math.max(0, Math.floor((Math.min(got, W.sol ?? got) - RESERVE) * 1e6) / 1e6) : 0; if (sol > 0) { $("#amt").value = String(sol); getQuote(); } W.refresh(); } });
     else if (b.dataset.sl) { st.slip = Number(b.dataset.sl); drawSettings(); getQuote(); }
     else if (b.id === "go") { if (b.dataset.act === "connect") W.openMenu(); else if (b.dataset.act === "review") review(); }
   });
