@@ -64,9 +64,9 @@ function tokenView(root, mint, term) {
   function initChart() {
     const box = $("#chart", root);
     if (!window.LightweightCharts) { setOverlay(U.err("The chart couldn't load. Check your connection and reload the page.", false)); return; }
-    ch = LightweightCharts.createChart(box, { autoSize: true, layout: { background: { type: "solid", color: "transparent" }, textColor: "#8d9b93", fontFamily: "Geist, system-ui, sans-serif", fontSize: 12 },
-      grid: { vertLines: { color: "rgba(255,255,255,.03)" }, horzLines: { color: "rgba(255,255,255,.045)" } }, rightPriceScale: { borderColor: "#222c27", scaleMargins: { top: .08, bottom: .2 } },
-      timeScale: { borderColor: "#222c27", timeVisible: true, secondsVisible: false, rightOffset: 4 }, crosshair: { mode: 0, vertLine: { color: "#3b4a42", labelBackgroundColor: "#24302a" }, horzLine: { color: "#3b4a42", labelBackgroundColor: "#24302a" } },
+    ch = LightweightCharts.createChart(box, { autoSize: true, layout: { background: { type: "solid", color: "transparent" }, textColor: "#a0a8cb", fontFamily: "Geist, system-ui, sans-serif", fontSize: 12 },
+      grid: { vertLines: { color: "rgba(255,255,255,.03)" }, horzLines: { color: "rgba(255,255,255,.045)" } }, rightPriceScale: { borderColor: "#2e3663", scaleMargins: { top: .08, bottom: .2 } },
+      timeScale: { borderColor: "#2e3663", timeVisible: true, secondsVisible: false, rightOffset: 4 }, crosshair: { mode: 0, vertLine: { color: "#4a5490", labelBackgroundColor: "#273373" }, horzLine: { color: "#4a5490", labelBackgroundColor: "#273373" } },
       handleScroll: { pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false }, handleScale: { pinch: true, mouseWheel: true, axisPressedMouseMove: true } });
     candle = ch.addCandlestickSeries({ upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN, priceFormat: fmt });
     line = ch.addLineSeries({ color: UP, lineWidth: 2, visible: false, priceFormat: fmt, lastValueVisible: true });
@@ -114,7 +114,7 @@ function tokenView(root, mint, term) {
   }
   async function loadPools() {
     try { const r = await D.pools([mint]); st.pools = r.get(mint) || null; if (st.pools) { const s = st.pools; Object.assign(c, { liq: s.liq, chg24: s.chg24 ?? c.chg24, priceUsd: s.priceUsd, ds: s, buys24: s.buys24, sells24: s.sells24 }); if (c.unknown) Object.assign(c, { name: s.name || c.name, symbol: s.symbol || c.symbol, imageUrl: s.info?.imageUrl, mc: s.best?.marketCap || c.mc, vol: c.vol || s.best?.volume?.h24 || 0 }); } } catch { st.pools = null; st.poolsErr = true; }
-    if (alive) { drawHead(); if (st.tab === "pools" || st.tab === "about") drawTab(); }
+    if (alive) { if (stub && c.symbol && c.unknown) { stub = false; refreshTrade(); } drawHead(); if (st.tab === "pools" || st.tab === "about") drawTab(); }
   }
   function poolsHtml() {
     if (st.pools === undefined) return U.skel(4);
@@ -187,11 +187,15 @@ function tokenView(root, mint, term) {
   root.querySelector(".sheet-back")?.addEventListener("click", () => root.classList.remove("sheet-open"));
   $("#tlq", root)?.addEventListener("input", drawList);
 
+  // The swap panel can mount before market data arrives (direct links): remount once the real coin is known.
+  let stub = !!c.unknown;
+  function refreshTrade() { const host = $("#trade", root); if (!host || ($("#amt", host)?.value || "")) return; window.Trade.mount(c, host); const t = $(".sheet-bar b", root); if (t) t.textContent = "Trade $" + (c.symbol || short(mint)); }
+
   // ---------- start ----------
   drawHead(); drawTab(); drawList(); initChart(); window.Trade.mount(c, $("#trade", root));
   loadBars(true); load1m(); loadTrades(); loadPools();
   D.tokenMeta(mint).then(m => { st.meta = m; drawHead(); }).catch(() => {});
-  off.push(D.on("market", () => { const n = D.coin(mint); if (n) { c = n; } drawHead(); drawList(); }), D.on("alerts", () => !$("#alertbox", root).hidden && drawAlerts()));
+  off.push(D.on("market", () => { const n = D.coin(mint); if (n) { c = n; if (stub) { stub = false; refreshTrade(); } } drawHead(); drawList(); }), D.on("alerts", () => !$("#alertbox", root).hidden && drawAlerts()));
   timers.push(setInterval(() => { if (!D.visible()) return; loadBars(false); loadTrades(); }, 12000));
   return () => { alive = false; timers.forEach(clearInterval); off.forEach(f => f()); window.Trade.unmount(); };
 }

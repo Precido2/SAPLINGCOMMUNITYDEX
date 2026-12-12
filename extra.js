@@ -67,7 +67,7 @@ V.compare = (root, ctx) => {
     const have = res.filter(b => b.length > 1);
     if (!have.length) { $("#cov", root).innerHTML = U.empty("Not enough trades to chart", "These coins need at least two candles in this range."); return; }
     $("#cov", root).hidden = true;
-    ch = LightweightCharts.createChart(box, { autoSize: true, layout: { background: { type: "solid", color: "transparent" }, textColor: "#8d9b93", fontFamily: "Geist, system-ui, sans-serif", fontSize: 12 }, grid: { vertLines: { color: "rgba(255,255,255,.03)" }, horzLines: { color: "rgba(255,255,255,.045)" } }, rightPriceScale: { borderColor: "#222c27" }, timeScale: { borderColor: "#222c27", timeVisible: true } });
+    ch = LightweightCharts.createChart(box, { autoSize: true, layout: { background: { type: "solid", color: "transparent" }, textColor: "#a0a8cb", fontFamily: "Geist, system-ui, sans-serif", fontSize: 12 }, grid: { vertLines: { color: "rgba(255,255,255,.03)" }, horzLines: { color: "rgba(255,255,255,.045)" } }, rightPriceScale: { borderColor: "#2e3663" }, timeScale: { borderColor: "#2e3663", timeVisible: true } });
     const start = Math.max(...have.map(b => b[0].time));
     res.forEach((bars, i) => { const f = bars.filter(b => b.time >= start); if (f.length < 2) return; const base = f[0].close; ch.addLineSeries({ color: COLORS[i], lineWidth: 2, title: "$" + (D.coin(mints[i])?.symbol || ""), priceFormat: { type: "custom", formatter: v => v.toFixed(1), minMove: 0.01 } }).setData(f.map(b => ({ time: b.time, value: b.close / base * 100 }))); });
     ch.timeScale().fitContent();

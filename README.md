@@ -52,6 +52,14 @@ The worker is not an open relay: fixed paths and query parameters for Sapling an
 
 Also add a Cloudflare Rate Limiting rule; the in-worker limiter is best-effort.
 
+## Helius / private RPC on Vercel
+
+The app calls `/api/rpc` (a Vercel serverless function in `api/rpc.js`) first and falls back to the Cloudflare worker. To use your Helius key without exposing it:
+
+1. Vercel project -> Settings -> Environment Variables -> add `HELIUS_RPC_URL` with your full Helius URL (including the api-key). Do **not** prefix it with `NEXT_PUBLIC_` and never put it in `config.js`.
+2. Optional: `ALLOWED_ORIGINS` with your site origin(s), comma-separated.
+3. Redeploy. The function only forwards an allowlist of methods with validated parameters.
+
 ## Security notes
 
 - Non-custodial: Jupiter builds transactions, the wallet signs and sends them. No keys or seed phrases are handled or stored.
