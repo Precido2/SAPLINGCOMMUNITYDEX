@@ -2,11 +2,13 @@
 //   GET  /api/...   read-only proxy for Sapling's JSON API (Sapling sends no CORS headers)
 //   GET  /ds/...    read-only proxy for DexScreener token/pool lookups
 //   POST /rpc       Solana JSON-RPC relay, restricted to the methods this app needs (reads, simulateTransaction, sendTransaction)
+//   POST /oneclick/quote, GET /oneclick/status   ZEC -> SOL via NEAR Intents 1Click (pay from a Zcash wallet such as Zodl)
 // It is NOT an open relay: every path, method and parameter shape is allowlisted and validated.
 //
 // Deploy: npx wrangler deploy worker/cors-proxy.js --name sapling-dex-proxy --compatibility-date 2026-01-01
 // Optional settings (Worker -> Settings -> Variables and Secrets):
 //   RPC_URL          secret. Your own RPC endpoint (Helius, Triton...). Tried first; free public RPCs are used as fallbacks.
+//   ONECLICK_JWT     secret, optional. 1Click API token (lowers swap fees). Never put it in the frontend.
 //   ALLOWED_ORIGINS  comma-separated site origins, e.g. "https://dex.example.com,https://you.github.io".
 //                    When set, browsers on other sites are refused. When unset, any origin may call (fine for testing).
 // Also add a Cloudflare Rate Limiting rule for this route: the in-memory limiter below only covers a single isolate.
@@ -14,6 +16,10 @@
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 const TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
 const SAPLING = "https://sapling.cash", DEXSCREENER = "https://api.dexscreener.com", DEFAULT_RPCS = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://solana.api.onfinality.io/public"];
+// ---- ZEC -> SOL through NEAR Intents 1Click. The browser never chooses assets, fees or deadlines: the worker builds the request. ----
+const ONECLICK = "https://1click.chaindefuser.com/v0", ZEC_ASSET = "nep141:zec.omft.near", SOL_ASSET = "nep141:sol.omft.near";
+const ZT = /^t[13][1-9A-HJ-NP-Za-km-z]{33}$/, DRY_REFUND = "t1bm3PxAxhyE79pBiqdnekHk9yjQa1xzapz";
+const oneclickHeaders = env => ({ "content-type": "application/json", accept: "application/json", ...(env.ONECLICK_JWT ? { authorization: "Bearer " + env.ONECLICK_JWT } : {}) });
 const isObj = o => o && typeof o === "object" && !Array.isArray(o);
 const only = (o, keys) => isObj(o) && Object.keys(o).every(k => keys.includes(k));
 
@@ -58,6 +64,30 @@ async function upstream(url, init, cors, ttl) {
   } catch { return out("Upstream timed out or failed", 504, cors); }
 }
 
+// DexScreener throttles shared Cloudflare egress IPs, so answers are cached (fresh for 2 minutes) and the last good copy is
+// served for up to 30 minutes if DexScreener answers 429 or fails. The browser only sees an error when there is nothing cached.
+const DS_FRESH = 120, DS_STALE = 1800;
+async function dsLookup(list, cors, ctx) {
+  const key = new Request("https://ds-cache.invalid/" + list.join(",")), cache = typeof caches !== "undefined" ? caches.default : null;
+  const hit = cache ? await cache.match(key) : null, age = hit ? (Date.now() - Number(hit.headers.get("x-cached-at") || 0)) / 1000 : Infinity;
+  const serve = (r, stale) => new Response(r.body, { status: 200, headers: { ...cors, "content-type": "application/json", "cache-control": "public, max-age=30", ...(stale ? { "x-stale": "1" } : {}) } });
+  if (hit && age < DS_FRESH) return serve(hit.clone(), false);
+  try {
+    const up = await fetch(`${DEXSCREENER}/tokens/v1/solana/${list.join(",")}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    if (up.ok) {
+      const body = await up.arrayBuffer();
+      if (body.byteLength > 2_000_000) return out("Upstream response too large", 502, cors);
+      if (cache) ctx?.waitUntil(cache.put(key, new Response(body, { headers: { "content-type": "application/json", "x-cached-at": String(Date.now()), "cache-control": `public, max-age=${DS_STALE}` } })));
+      return json(body, 200, cors, { "cache-control": "public, max-age=30" });
+    }
+    if (hit && age < DS_STALE) return serve(hit.clone(), true);
+    return out(up.status === 429 ? "Upstream is rate limiting right now" : "Upstream error", up.status === 429 ? 429 : 502, cors, up.status === 429 ? { "retry-after": "60" } : {});
+  } catch {
+    if (hit && age < DS_STALE) return serve(hit.clone(), true);
+    return out("Upstream timed out or failed", 504, cors);
+  }
+}
+
 // Public RPCs often refuse heavy methods or rate-limit. Try each provider until one gives a usable answer.
 const REFUSED = /not (available|supported|allowed)|disabled|forbidden|rate.?limit|too many|method not found|unauthori[sz]ed|api key/i;
 async function rpcWithFallback(providers, payload, cors) {
@@ -77,7 +107,7 @@ async function rpcWithFallback(providers, payload, cors) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const { h: cors, allowed } = corsFor(req, env), u = new URL(req.url), ip = req.headers.get("cf-connecting-ip") || "unknown";
     if (req.method === "OPTIONS") return new Response(null, { status: allowed ? 204 : 403, headers: cors });
     if (!allowed) return out("Origin not allowed", 403, cors);
@@ -95,6 +125,21 @@ export default {
       const payload = JSON.stringify({ jsonrpc: "2.0", id: 1, method: b.method, params: b.params }), providers = [env.RPC_URL, ...DEFAULT_RPCS].filter(Boolean);
       return rpcWithFallback(providers, payload, cors);
     }
+    // ---- ZEC -> SOL (NEAR Intents 1Click) ----
+    if (u.pathname === "/oneclick/quote") {
+      if (req.method !== "POST") return out("Method not allowed", 405, cors);
+      if (Number(req.headers.get("content-length") || 0) > 2048) return out("Request too large", 413, cors);
+      let b; try { const t = await req.text(); if (t.length > 2048) return out("Request too large", 413, cors); b = JSON.parse(t); } catch { return out("Bad request", 400, cors); }
+      if (!only(b, ["dry", "amountZat", "recipient", "refundTo"]) || typeof b.dry !== "boolean" || !/^[1-9]\d{4,10}$/.test(String(b.amountZat)) || !B58.test(b.recipient || "") || (b.refundTo !== undefined && !ZT.test(b.refundTo)) || (!b.dry && !b.refundTo)) return out("Bad quote request", 400, cors);
+      const body = { dry: b.dry, swapType: "EXACT_INPUT", slippageTolerance: 100, originAsset: ZEC_ASSET, depositType: "ORIGIN_CHAIN", destinationAsset: SOL_ASSET, amount: String(b.amountZat), refundTo: b.refundTo || DRY_REFUND, refundType: "ORIGIN_CHAIN", recipient: b.recipient, recipientType: "DESTINATION_CHAIN", deadline: new Date(Date.now() + 2 * 3600 * 1000).toISOString(), depositMode: "SIMPLE", appFees: [] };
+      return upstream(ONECLICK + "/quote", { method: "POST", headers: oneclickHeaders(env), body: JSON.stringify(body) }, cors, 0);
+    }
+    if (u.pathname === "/oneclick/status") {
+      if (req.method !== "GET") return out("Method not allowed", 405, cors);
+      const a = u.searchParams.get("depositAddress") || "";
+      if (!ZT.test(a)) return out("Bad deposit address", 400, cors);
+      return upstream(ONECLICK + "/status?depositAddress=" + a, { headers: oneclickHeaders(env) }, cors, 0);
+    }
     if (req.method !== "GET") return out("Method not allowed", 405, cors);
 
     // ---- DexScreener (token pools) ----
@@ -102,7 +147,7 @@ export default {
     if (ds) {
       const list = ds[1].split(",");
       if (list.length < 1 || list.length > 30 || !list.every(a => B58.test(a))) return out("Bad token list", 400, cors);
-      return upstream(`${DEXSCREENER}/tokens/v1/solana/${list.join(",")}`, { headers: { accept: "application/json" } }, cors, 20);
+      return dsLookup(list.slice().sort(), cors, ctx);
     }
 
     // ---- Sapling API (read-only, fixed shapes) ----

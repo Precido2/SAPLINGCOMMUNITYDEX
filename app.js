@@ -23,40 +23,76 @@ D.lazy = f => lazyP[f] ||= new Promise((res, rej) => { const s = document.create
 // ---------- nav ----------
 $("#nav").innerHTML = NAV.map(([k, l, i]) => `<a href="#/${k}" data-nav="${k}">${i}<span>${l}</span></a>`).join("");
 $("#bnav").innerHTML = [["trade", "Trade"], ["markets", "Markets"], ["watchlist", "Watchlist"], ["portfolio", "Portfolio"]].map(([k, l]) => `<a href="#/${k}" data-nav="${k}">${NAV.find(n => n[0] === k)[2]}<span>${l}</span></a>`).join("") + `<button data-a="menu" aria-label="More">${ico('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>More</span></button>`;
-const drawer = open => { document.body.classList.toggle("drawer", open); $("#scrim").hidden = !open; };
+// Menu: on laptops/desktops the hamburger collapses and reopens the sidebar (remembered); below 1100px it opens a drawer with a backdrop.
+const mq = matchMedia("(min-width: 1100px)"), side = $("#side"); let collapsed = !!D.store.get("sideOff", false);
+const menuBtns = () => document.querySelectorAll('[data-a="menu"]');
+function syncMenu() {
+  const desk = mq.matches, open = desk ? !collapsed : document.body.classList.contains("drawer");
+  document.body.classList.toggle("side-off", desk && collapsed); if (desk) document.body.classList.remove("drawer");
+  side.inert = !open; $("#scrim").hidden = desk || !open;
+  menuBtns().forEach(b => { b.setAttribute("aria-expanded", String(open)); b.setAttribute("aria-controls", "side"); if (b.classList.contains("menu-btn")) { b.setAttribute("aria-label", open ? "Close menu" : "Open menu"); b.title = open ? "Close menu" : "Open menu"; } });
+}
+function toggleMenu() {
+  if (mq.matches) { collapsed = !collapsed; D.store.set("sideOff", collapsed); syncMenu(); return; }
+  const open = !document.body.classList.contains("drawer"); document.body.classList.toggle("drawer", open); syncMenu();
+  if (open) side.querySelector("a[aria-current], #nav a")?.focus({ preventScroll: true }); else document.querySelector(".menu-btn")?.focus({ preventScroll: true });
+}
+const closeDrawer = () => { if (document.body.classList.contains("drawer")) { document.body.classList.remove("drawer"); syncMenu(); } };
+mq.addEventListener?.("change", () => { document.body.classList.remove("drawer"); syncMenu(); });
+
+syncMenu();
 
 // ---------- router ----------
-const main = $("#main"); let cleanup = null, tok = 0, current = "";
+// Views are kept alive when you leave them (DOM detached, state and timers intact) so switching tabs doesn't reload
+// data, rebuild charts or lose filters and scroll position. Token/trade views share one trade panel, so only one of
+// those is ever kept. Cached views expire after a few minutes and are dropped on retry.
+const main = $("#main"); let tok = 0, current = "", active = null;
+const KEEP = new Set(["trade", "markets", "watchlist", "portfolio", "explore", "trending", "new", "analytics", "liquidity", "transactions", "settings"]);
+const cache = new Map(), scrolls = new Map(), TTL = 5 * 60e3, MAXC = 5;
+const kill = e => { try { e.cleanup?.(); } catch (x) { console.error(x); } };
+const dropAll = () => { cache.forEach(kill); cache.clear(); if (active) { kill(active); active = null; } };
+function leave() {
+  if (!active) return; const a = active; active = null; scrolls.set(a.key, window.scrollY);
+  if (a.keep) { a.ts = Date.now(); cache.delete(a.key); cache.set(a.key, a); while (cache.size > MAXC) { const k = cache.keys().next().value; kill(cache.get(k)); cache.delete(k); } }
+  else kill(a);
+}
 const parse = () => {
   let h = location.hash.slice(1); if (D.isMint(h)) { location.replace("#/token/" + h); return null; } // old deep links: #<mint>
   const [path, qs] = h.split("?"); return { parts: path.split("/").filter(Boolean).map(decodeURIComponent), q: new URLSearchParams(qs || "") };
 };
-async function route() {
-  const r = parse(); if (!r) return; if (!r.parts.length) r.parts = ["trade"];
-  const name = r.parts[0], V = window.Views;
-  try { cleanup?.(); } catch (e) { console.error(e); } cleanup = null;
-  const el = document.createElement("div"); el.className = "view v-" + name; el.innerHTML = U.spin(); main.replaceChildren(el);
+function chrome(name) {
   const navKey = name === "token" || name === "compare" ? "markets" : name;
   document.querySelectorAll("[data-nav]").forEach(a => a.toggleAttribute("aria-current", a.dataset.nav === navKey));
-  if (current !== name || name !== "trade") window.scrollTo(0, 0); current = name;
-  document.title = (NAV.find(n => n[0] === name)?.[1] || "Sapling Community DEX") + " · Sapling Community DEX"; drawer(false);
+  document.title = (NAV.find(n => n[0] === name)?.[1] || "Sapling Community DEX") + " · Sapling Community DEX"; closeDrawer();
+}
+async function route() {
+  const r = parse(); if (!r) return; if (!r.parts.length) r.parts = ["trade"];
+  const name = r.parts[0], V = window.Views, key = location.hash || "#/trade";
+  leave();
+  const hit = cache.get(key);
+  if (hit) { cache.delete(key); if (Date.now() - hit.ts < TTL) { ++tok; active = hit; current = name; main.replaceChildren(hit.el); chrome(name); window.scrollTo(0, scrolls.get(key) || 0); main.focus({ preventScroll: true }); return; } kill(hit); }
+  if (name === "trade" || name === "token") for (const [k, e] of cache) if (e.name === "trade" || e.name === "token") { kill(e); cache.delete(k); } // they share the one trade panel
+  const lazy = !V[name] && LAZY[name];
+  const el = document.createElement("div"); el.className = "view v-" + name; if (lazy) el.innerHTML = U.spin(); main.replaceChildren(el);
+  chrome(name); if (current !== name || name !== "trade") window.scrollTo(0, 0); current = name;
   if (!NAV.some(n => n[0] === name) && !["token", "compare"].includes(name)) { el.innerHTML = U.empty("Page not found", "That address doesn't match anything here.", `<a class="btn primary" href="#/trade">Open the terminal</a>`); return; }
   const my = ++tok;
   try {
-    if (!V[name] && LAZY[name]) { await D.lazy(LAZY[name]); if (my !== tok) return; }
+    if (lazy) { await D.lazy(LAZY[name]); if (my !== tok) return; }
     el.innerHTML = "";
-    cleanup = V[name](el, r) || null;
+    const cleanup = V[name](el, r) || null;
+    active = { key, name, el, cleanup, ts: Date.now(), keep: KEEP.has(name) && typeof cleanup === "function" && !(name === "trade" && !r.parts[1]) };
   } catch (e) { console.error(e); if (my === tok) el.innerHTML = U.err(e.message || "Something went wrong rendering this page."); }
   main.focus({ preventScroll: true });
 }
-window.addEventListener("hashchange", route); D.on("rerender", route);
+window.addEventListener("hashchange", route); D.on("rerender", () => { dropAll(); route(); });
 
 // ---------- global interactions ----------
 document.addEventListener("click", e => {
   const s = e.target.closest("[data-star]");
   if (s) { e.stopPropagation(); const m = s.dataset.star, on = D.watch.toggle(m); document.querySelectorAll(`[data-star="${CSS.escape(m)}"]`).forEach(b => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); D.toast(on ? "Added to watchlist" : "Removed from watchlist", { ttl: 1600 }); return; }
   const a = e.target.closest("[data-a]")?.dataset.a;
-  if (a === "menu") return drawer(true); if (a === "menu-close") return drawer(false);
+  if (a === "menu") return toggleMenu(); if (a === "menu-close") return closeDrawer();
   if (a === "wallet") return W.openMenu();
   if (a === "retry") return D.emit("rerender");
   const tr = e.target.closest("tr[data-href]"); if (tr && !e.target.closest("a,button,input,select,label")) location.hash = tr.dataset.href;
@@ -64,10 +100,10 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Enter") { const tr = e.target.closest?.("tr[data-href]"); if (tr && e.target === tr) location.hash = tr.dataset.href; }
-  if (e.key === "Escape") { drawer(false); closeSearch(); }
+  if (e.key === "Escape") { closeDrawer(); closeSearch(); }
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !document.activeElement?.isContentEditable) { e.preventDefault(); $("#gs").focus(); }
 });
-D.on("search:open", () => { drawer(false); $("#gs").focus(); $("#gs").select(); });
+D.on("search:open", () => { closeDrawer(); $("#gs").focus(); $("#gs").select(); });
 
 // ---------- global search ----------
 const gs = $("#gs"), gr = $("#gsr"); let items = [], hi = -1;

@@ -70,7 +70,7 @@ V.watchlist = root => {
 
 V.transactions = root => {
   const off = []; let tab = "chain", sigs = [], more = true, loading = false, err = null; const detail = new Map();
-  root.innerHTML = U.head("Transactions", "Wallet activity from the chain, and swaps submitted from this app.") + `<div class="seg wide" role="tablist" id="tt"><button role="tab" data-t="chain" aria-selected="true">Wallet activity</button><button role="tab" data-t="app" aria-selected="false">Swaps from this app</button></div><div id="tb"></div>`;
+  root.innerHTML = U.head("Transactions", "Wallet activity from the chain, and swaps submitted from this app.") + `<div class="seg wide" role="tablist" id="tt"><button role="tab" data-t="chain" aria-selected="true">Wallet activity</button><button role="tab" data-t="app" aria-selected="false">Swaps from this app</button><button role="tab" data-t="zec" aria-selected="false">ZEC orders</button></div><div id="tb"></div>`;
   async function loadSigs(more_) {
     if (!W.pub || loading) return; loading = true; err = null; draw();
     try { const r = await W.signatures(more_ ? sigs[sigs.length - 1]?.signature : undefined); sigs = more_ ? sigs.concat(r) : r; more = r.length >= 20; } catch (e) { err = rpcHint(e); }
@@ -80,6 +80,7 @@ V.transactions = root => {
     return `<dl class="kv2"><div><dt>Network fee</dt><dd>${d.fee.toFixed(6)} SOL</dd></div><div><dt>SOL change</dt><dd class="${d.sol > 0 ? "up" : d.sol < 0 ? "down" : ""}">${d.sol != null ? d.sol.toFixed(6) : "–"} SOL</dd></div>${d.tokens.map(t => { const c = D.coin(t.mint); return `<div><dt>${esc(c ? "$" + c.symbol : short(t.mint))}</dt><dd class="${t.d > 0 ? "up" : "down"}">${t.d > 0 ? "+" : ""}${num(t.d, 6)}</dd></div>`; }).join("")}</dl>`; };
   function draw() {
     const b = $("#tb", root);
+    if (tab === "zec") { const l = (window.Zec?.orders() || []).filter(o => !W.pub || o.recipient === W.pub); b.innerHTML = l.length ? `<div class="zlist">${l.map(window.Zec.orderHtml).join("")}</div>` : U.empty("No ZEC orders yet", "Orders you start with Pay with ZEC show up here with their full progress, even after you close the window.", `<a class="btn primary" href="#/trade">Open the terminal</a>`); return; }
     if (tab === "app") { const l = D.store.get("txlog", []); b.innerHTML = l.length ? `<div class="tw"><table class="dt"><thead><tr><th>Time</th><th>Swap</th><th>Status</th><th>Transaction</th></tr></thead><tbody>${l.map(x => `<tr><td title="${esc(new Date(x.ts).toLocaleString())}">${ago(x.ts)} ago</td><td>${x.side === "buy" ? "Bought" : "Sold"} $${esc(x.symbol || "")}<small class="muted block">${esc(x.pay)} → ${esc(x.recv)}</small></td><td><span class="st st-${esc(x.status)}">${esc(x.status)}</span></td><td><a href="${esc(D.ex.tx(x.sig))}" target="_blank" rel="noopener noreferrer">${esc(short(x.sig, 6, 6))}</a></td></tr>`).join("")}</tbody></table></div><button class="btn sm" data-a="clearlog">Clear this list</button>` : U.empty("No swaps yet", "Swaps you submit from this app are listed here. Receive amounts are the quoted ones until you check the explorer.", `<a class="btn primary" href="#/trade">Open terminal</a>`); return; }
     if (!W.pub) { b.innerHTML = U.empty("Connect a wallet", "Wallet activity is read from the chain.", `<button class="btn primary" data-a="wallet">Connect wallet</button>`); return; }
     if (err) { b.innerHTML = U.err(err); return; }
@@ -91,7 +92,7 @@ V.transactions = root => {
     const d = e.target.closest("[data-d]"); if (d) { const s = d.dataset.d; if (detail.has(s)) { detail.delete(s); draw(); } else { detail.set(s, "load"); draw(); try { detail.set(s, await W.txDetail(s)); } catch (x) { detail.set(s, { error: rpcHint(x) }); } draw(); } return; }
     const a = e.target.closest("[data-a]")?.dataset.a; if (a === "more") loadSigs(true); else if (a === "clearlog") { D.store.del("txlog"); draw(); }
   });
-  off.push(D.on("wallet", () => { sigs = []; detail.clear(); if (tab === "chain") W.pub ? loadSigs() : draw(); }), D.on("txlog", () => tab === "app" && draw()));
+  off.push(D.on("wallet", () => { sigs = []; detail.clear(); if (tab === "chain") W.pub ? loadSigs() : draw(); }), D.on("txlog", () => tab === "app" && draw()), D.on("zecorders", () => tab === "zec" && draw()));
   if (W.pub) loadSigs(); else draw();
   return () => off.forEach(f => f());
 };

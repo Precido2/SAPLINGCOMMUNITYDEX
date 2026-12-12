@@ -123,10 +123,10 @@ D.rpc = async (method, params = []) => {
 let dsDirect = false;
 D.ds = async path => {
   if (!dsDirect && base()) {
-    try { return await D.fetchJson(base() + "/ds" + path, { timeout: 10000 }); }
+    try { return await D.fetchJson(base() + "/ds" + path, { timeout: 10000, retries: 0 }); }
     catch (e) { if (e.status === 404 || e.status === 403) dsDirect = true; else if (!e.status) { /* worker unreachable: try direct for this call only */ } else throw e; }
   }
-  return D.fetchJson(CFG.DS_DIRECT + path, { timeout: 10000 });
+  return D.fetchJson(CFG.DS_DIRECT + path, { timeout: 10000, retries: 0 });
 };
 const summarize = pairs => {
   const ps = pairs.filter(p => p.chainId === "solana").sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0)), b = ps[0];
@@ -135,18 +135,25 @@ const summarize = pairs => {
   return { pools: ps, best: b, liq: ps.reduce((s, p) => s + (p.liquidity?.usd || 0), 0), chg24: fin(b.priceChange?.h24) ? Number(b.priceChange.h24) : null,
     priceUsd: fin(b.priceUsd) ? Number(b.priceUsd) : null, buys24: tx("buys"), sells24: tx("sells"), fdv: fin(b.fdv) ? Number(b.fdv) : null, info: b.info || null, name: b.baseToken?.name, symbol: b.baseToken?.symbol };
 };
-// Returns Map(mint -> summary) for up to any number of mints (batched 30 per request, 3 at a time).
+// Returns Map(mint -> summary). Summaries are cached per mint for 3 minutes, so a changing coin order can't cause refetches,
+// requests go out 30 mints at a time and 2 at a time, and a 429 pauses DexScreener lookups for a minute (stale data is served meanwhile).
+const POOL_TTL = 180000, poolCache = new Map(); let dsPausedUntil = 0;
 D.pools = async mints => {
-  const out = new Map(), chunks = []; mints = [...new Set(mints.filter(D.isMint))];
-  for (let i = 0; i < mints.length; i += 30) chunks.push(mints.slice(i, i + 30));
+  const out = new Map(), now = Date.now(); mints = [...new Set(mints.filter(D.isMint))].sort();
+  const need = []; for (const m of mints) { const h = poolCache.get(m); if (h && now - h.t < POOL_TTL) { if (h.s) out.set(m, h.s); } else need.push(m); }
+  const stale = () => need.forEach(m => { const h = poolCache.get(m); if (h?.s && !out.has(m)) out.set(m, h.s); });
+  if (!need.length) return out;
+  if (now < dsPausedUntil) { stale(); out.failed = 1; return out; }
+  const chunks = []; for (let i = 0; i < need.length; i += 30) chunks.push(need.slice(i, i + 30));
   let ix = 0;
-  const run = async () => { while (ix < chunks.length) { const ch = chunks[ix++];
-    try { const arr = await D.cached("ds:" + ch.join(","), 45000, () => D.ds("/tokens/v1/solana/" + ch.join(",")));
+  const run = async () => { while (ix < chunks.length && Date.now() >= dsPausedUntil) { const ch = chunks[ix++];
+    try { const arr = await D.ds("/tokens/v1/solana/" + ch.join(","));
       const g = new Map(); (Array.isArray(arr) ? arr : []).forEach(p => { const m = p.baseToken?.address; if (m) (g.get(m) || g.set(m, []).get(m)).push(p); });
-      g.forEach((v, m) => { const s = summarize(v); if (s) out.set(m, s); });
-    } catch (e) { out.failed = (out.failed || 0) + 1; } } };
-  await Promise.all([run(), run(), run()]);
-  return out;
+      const t = Date.now(); ch.forEach(m => poolCache.set(m, { s: g.has(m) ? summarize(g.get(m)) : null, t })); g.forEach((v, m) => { const s = poolCache.get(m)?.s; if (s) out.set(m, s); });
+    } catch (e) { out.failed = (out.failed || 0) + 1; if (e.status === 429) { dsPausedUntil = Date.now() + 60000; } }
+    if (ix < chunks.length) await new Promise(r => setTimeout(r, 250)); } };
+  await Promise.all([run(), run()]);
+  stale(); return out;
 };
 
 // ---------- SOL price and Jupiter prices ----------

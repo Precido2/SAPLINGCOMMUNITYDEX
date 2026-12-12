@@ -47,10 +47,28 @@ Then set `API` and `RPC` in `config.js`. **Redeploy the worker after updating th
 
 The worker is not an open relay: fixed paths and query parameters for Sapling and DexScreener, an RPC method allowlist with parameter validation, request size and time limits, and a per-isolate rate limit. Optional settings:
 
-- `RPC_URL` (secret): your own RPC endpoint.
+- `RPC_URL` (secret): your own RPC endpoint (Helius, Triton...). Tried first; public RPCs are only fallbacks. Set it with `npx wrangler secret put RPC_URL --name sapling-dex-proxy` or in the Cloudflare dashboard under the Worker's Variables and Secrets. It must live on the worker, never in this frontend or in a static host's public env.
 - `ALLOWED_ORIGINS`: comma-separated site origins allowed to call it. Set this in production.
 
 Also add a Cloudflare Rate Limiting rule; the in-worker limiter is best-effort.
+
+## Swap panel and layout
+
+- Glass swap card with animated Buy/Sell tabs, token chips (Solana, Zcash and coin logos; coin logos come only from Sapling or DexScreener metadata with initials as fallback), balances, 25/50/75/MAX shortcuts, a direction button, USD values from the live SOL price and the coin's market price when known, and an expandable details section (rate, estimated output, minimum received, slippage, price impact, network fee, route, quote countdown). A platform fee row appears only if a quote reports one. Nothing is estimated beyond what Jupiter's quote returns.
+- Swap settings (slippage presets and custom value, priority fee, direct routes, simulate first) open as a sheet inside the card. The token selector searches Sapling coins by name, ticker or pasted mint and shows recents, balances and prices. Pay-with-ZEC is a first-class payment method next to SOL.
+- The main button follows real state: connect, enter amount, insufficient balance, fetching quote, review, confirm in wallet, pending, successful (only after on-chain confirmation) and failed.
+- Hamburger: on screens 1100px and wider it collapses and reopens the sidebar (remembered); below that it opens a drawer with a backdrop (Escape or tap outside closes it).
+- DexScreener lookups are cached per coin for 3 minutes, sent 30 at a time and 2 at a time, and pause for a minute after a 429. The worker caches answers and serves the last good copy if DexScreener throttles (redeploy the worker to get this).
+
+## Pay with ZEC (Zodl)
+
+On the Buy panel, **Pay with ZEC (Zodl)** swaps ZEC to SOL through NEAR Intents (1Click) and delivers the SOL to the connected Solana wallet. The Jupiter buy then continues from that SOL. Flow: enter ZEC amount and a transparent refund address, then send exactly that amount to the one-time deposit address (QR is a `zcash:` payment URI Zodl can scan). The app polls the swap until the SOL arrives.
+
+- **Auto-buy:** tick the box in the ZEC dialog and, when the SOL arrives, the app builds the Jupiter buy and asks your wallet to approve it (a wallet always needs your approval; nothing is spent without it). It skips the buy and tells you why if price impact is 5% or more, the coin has no route, or the wallet isn't connected. An order from a previous session never spends on its own: it waits for **Approve buy**.
+- **Progress is saved:** every order is stored in the browser and tracked in the background. Closing the dialog, switching pages or reloading keeps it. Follow it in the **Activity** pill (bottom right, above the tab bar on phones) and under Transactions → ZEC orders. Swaps submitted from the app that never reported back are re-checked on the next visit.
+- Needs the updated worker (`POST /oneclick/quote`, `GET /oneclick/status`). The worker fixes assets (ZEC to SOL), slippage and deadline itself and validates every field.
+- Optional worker secret `ONECLICK_JWT` (1Click API token) for lower fees. Keep it in the worker only.
+- The deposit address is transparent, so the ZEC payment is public on the Zcash chain. The app checks that the returned quote matches the requested amount, recipient and assets before showing an address.
 
 ## Helius / private RPC on Vercel
 
