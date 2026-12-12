@@ -337,3 +337,4 @@ html,body{max-width:100%;overflow-x:clip}
   .th-id h1{font-size:17px}
   .hbars a{grid-template-columns:64px 1fr auto}
 }
+[hidden]{display:none!important}

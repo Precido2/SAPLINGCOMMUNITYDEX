@@ -43,7 +43,7 @@ Swap flow: quote (auto-refreshes every 15s) → review modal (minimum received, 
 
     npx wrangler deploy worker/cors-proxy.js --name sapling-dex-proxy --compatibility-date 2026-01-01
 
-Then set `API` and `RPC` in `config.js`. **Redeploy the worker after updating this repo:** wallet history, simulation, holders and `/ds` need the new allowlist.
+Then set `API` and `RPC` in `config.js`. **Redeploy the worker after updating this repo:** wallet history, simulation, holders, `/ds` and the RPC provider fallback need the new version.
 
 The worker is not an open relay: fixed paths and query parameters for Sapling and DexScreener, an RPC method allowlist with parameter validation, request size and time limits, and a per-isolate rate limit. Optional settings:
 

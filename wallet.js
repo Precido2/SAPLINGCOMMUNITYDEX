@@ -118,8 +118,8 @@ let pick = null, lastFocus = null;
 function closePicker() { pick?.remove(); pick = null; document.removeEventListener("keydown", onKey); lastFocus?.focus?.(); }
 const onKey = e => { if (e.key === "Escape") closePicker(); };
 function row(w) {
-  const st = W.busyId === w.id;
-  if (w.p) return `<button class="wrow" data-wid="${w.id}" ${W.busyId ? "disabled" : ""}>${icon(w)}<span class="wn"><b>${esc(w.name)}</b>${localStorage.getItem("dex.wallet") === w.id ? "<small>Last used</small>" : "<small>Browser wallet</small>"}</span>${st ? `<span class="spin sm"></span>` : `<span class="wpill ok">Detected</span>`}</button>`;
+  const st = W.busyId === w.id, last = (() => { try { return localStorage.getItem("dex.wallet"); } catch { return null; } })();
+  if (w.p) return `<button class="wrow" data-wid="${w.id}" ${W.busyId ? "disabled" : ""}>${icon(w)}<span class="wn"><b>${esc(w.name)}</b>${last === w.id ? "<small>Last used</small>" : "<small>Browser wallet</small>"}</span>${st ? `<span class="spin sm"></span>` : `<span class="wpill ok">Detected</span>`}</button>`;
   const touch = isTouch(), href = touch && w.deep ? w.deep(here()) : w.install;
   return `<a class="wrow" href="${esc(D.safeUrl(href))}" ${touch && w.deep ? "" : 'target="_blank" rel="noopener noreferrer"'}>${icon(w)}<span class="wn"><b>${esc(w.name)}</b><small>${touch && w.deep ? "Open this site in the app" : "Not installed"}</small></span><span class="wpill">${touch && w.deep ? "Open app" : "Install"}</span></a>`;
 }
