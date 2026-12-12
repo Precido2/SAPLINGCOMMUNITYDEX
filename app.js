@@ -1,100 +1,110 @@
+// App shell: hash router, navigation, global search, delegated interactions.
 (() => {
-const CFG = window.DEX_CONFIG, $ = s => document.querySelector(s);
-const TABS = [["all","All"],["orchard","Orchard"],["graduating","About to graduate"],["new","New"]];
-const S = { tab:"all", q:"", sort:"mc", coins:[], zecUsd:0, sel:null, chart:null };
-const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const usd = n => n == null ? "–" : n >= 1e6 ? "$"+(n/1e6).toFixed(2)+"M" : n >= 1e3 ? "$"+(n/1e3).toFixed(1)+"K" : "$"+Number(n).toFixed(n < 10 ? 2 : 0);
-const short = m => m.slice(0,4)+"…"+m.slice(-4);
-const get = p => fetch((CFG.PROXY||CFG.API) + p).then(r => { if(!r.ok) throw new Error(r.status); return r.json(); });
-const notice = t => { const n=$("#notice"); n.hidden=!t; n.textContent=t||""; };
+"use strict";
+const D = window.DEX, M = D.market, W = D.wallet, { $, esc, short, usd, num } = D, U = D.ui;
+const ico = p => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const NAV = [
+  ["trade", "Trade", ico('<path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/>')],
+  ["explore", "Explore", ico('<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>')],
+  ["markets", "Markets", ico('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>')],
+  ["trending", "Trending", ico('<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1.5 2 2 2 0-3-1-5 1-8z"/>')],
+  ["new", "New listings", ico('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>')],
+  ["portfolio", "Portfolio", ico('<path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>')],
+  ["watchlist", "Watchlist", ico('<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>')],
+  ["analytics", "Analytics", ico('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>')],
+  ["liquidity", "Liquidity", ico('<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>')],
+  ["transactions", "Transactions", ico('<path d="M7 7h13M7 12h13M7 17h13M3 7h.01M3 12h.01M3 17h.01"/>')],
+  ["settings", "Settings", ico('<path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>')]
+];
+const LAZY = { portfolio: "account.js", watchlist: "account.js", transactions: "account.js", analytics: "extra.js", liquidity: "extra.js", compare: "extra.js", settings: "extra.js" };
+const lazyP = {};
+D.lazy = f => lazyP[f] ||= new Promise((res, rej) => { const s = document.createElement("script"); s.src = f; s.onload = res; s.onerror = () => { delete lazyP[f]; rej(new Error("Couldn't load " + f)); }; document.head.append(s); });
 
-// Sapling returns amounts as strings in base units; ZEC has 8 decimals.
-const norm = c => ({ ...c,
-  mc: c.marketCapUsd ?? 0,
-  vol: c.volumeUsd ?? c.volume24hUsd ?? (c.volume24hZec ? Number(c.volume24hZec)/1e8*S.zecUsd : 0),
-  ts: c.launchedAt ? Date.parse(c.launchedAt) : 0 });
+// ---------- nav ----------
+$("#nav").innerHTML = NAV.map(([k, l, i]) => `<a href="#/${k}" data-nav="${k}">${i}<span>${l}</span></a>`).join("");
+$("#bnav").innerHTML = [["trade", "Trade"], ["markets", "Markets"], ["watchlist", "Watchlist"], ["portfolio", "Portfolio"]].map(([k, l]) => `<a href="#/${k}" data-nav="${k}">${NAV.find(n => n[0] === k)[2]}<span>${l}</span></a>`).join("") + `<button data-a="menu" aria-label="More">${ico('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>More</span></button>`;
+const drawer = open => { document.body.classList.toggle("drawer", open); $("#scrim").hidden = !open; };
 
-async function load() {
+// ---------- router ----------
+const main = $("#main"); let cleanup = null, tok = 0, current = "";
+const parse = () => {
+  let h = location.hash.slice(1); if (D.isMint(h)) { location.replace("#/token/" + h); return null; } // old deep links: #<mint>
+  const [path, qs] = h.split("?"); return { parts: path.split("/").filter(Boolean).map(decodeURIComponent), q: new URLSearchParams(qs || "") };
+};
+async function route() {
+  const r = parse(); if (!r) return; if (!r.parts.length) r.parts = ["trade"];
+  const name = r.parts[0], V = window.Views;
+  try { cleanup?.(); } catch (e) { console.error(e); } cleanup = null;
+  const el = document.createElement("div"); el.className = "view v-" + name; main.replaceChildren(el);
+  const navKey = name === "token" || name === "compare" ? "markets" : name;
+  document.querySelectorAll("[data-nav]").forEach(a => a.toggleAttribute("aria-current", a.dataset.nav === navKey));
+  if (current !== name || name !== "trade") window.scrollTo(0, 0); current = name;
+  document.title = (NAV.find(n => n[0] === name)?.[1] || "Sapling Community DEX") + " · Sapling Community DEX"; drawer(false);
+  if (!NAV.some(n => n[0] === name) && !["token", "compare"].includes(name)) { el.innerHTML = U.empty("Page not found", "That address doesn't match anything here.", `<a class="btn primary" href="#/trade">Open the terminal</a>`); return; }
+  const my = ++tok;
   try {
-    const st = await get("/api/stats");
-    S.zecUsd = st.zecUsd;
-    $("#stats").innerHTML = `<span>ZEC <b>$${esc(Number(st.zecUsd).toFixed(2))}</b></span><span>24h volume <b>${usd(st.volume24hUsd)}</b></span><span>Coins <b>${esc(st.coinsLaunched)}</b></span>`;
-    const tabs = ["orchard","graduating","new"];
-    const sets = await Promise.all(tabs.map(t => get(`/api/coins?tab=${t}&limit=100`).catch(() => [])));
-    const seen = new Map();
-    sets.flat().forEach(c => seen.set(c.mint, c));
-    if (!seen.size) throw new Error("empty");
-    S.coins = [...seen.values()].map(norm);
-    notice("");
-  } catch (e) {
-    S.zecUsd = DEX_SAMPLE.zecUsd;
-    S.coins = DEX_SAMPLE.coins.map(norm);
-    notice("Showing a saved snapshot. The browser couldn't reach Sapling's live API (usually CORS). Deploy worker/cors-proxy.js and set API in config.js to fix this.");
+    if (!V[name] && LAZY[name]) { el.innerHTML = U.skel(6); await D.lazy(LAZY[name]); if (my !== tok) return; el.innerHTML = ""; }
+    cleanup = V[name](el, r) || null;
+  } catch (e) { console.error(e); if (my === tok) el.innerHTML = U.err(e.message || "Something went wrong rendering this page."); }
+  main.focus({ preventScroll: true });
+}
+window.addEventListener("hashchange", route); D.on("rerender", route);
+
+// ---------- global interactions ----------
+document.addEventListener("click", e => {
+  const s = e.target.closest("[data-star]");
+  if (s) { e.stopPropagation(); const m = s.dataset.star, on = D.watch.toggle(m); document.querySelectorAll(`[data-star="${CSS.escape(m)}"]`).forEach(b => { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); D.toast(on ? "Added to watchlist" : "Removed from watchlist", { ttl: 1600 }); return; }
+  const a = e.target.closest("[data-a]")?.dataset.a;
+  if (a === "menu") return drawer(true); if (a === "menu-close") return drawer(false);
+  if (a === "wallet") return W.openMenu();
+  if (a === "retry") return D.emit("rerender");
+  const tr = e.target.closest("tr[data-href]"); if (tr && !e.target.closest("a,button,input,select,label")) location.hash = tr.dataset.href;
+  if (!e.target.closest(".search")) closeSearch();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter") { const tr = e.target.closest?.("tr[data-href]"); if (tr && e.target === tr) location.hash = tr.dataset.href; }
+  if (e.key === "Escape") { drawer(false); closeSearch(); }
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !document.activeElement?.isContentEditable) { e.preventDefault(); $("#gs").focus(); }
+});
+D.on("search:open", () => { drawer(false); $("#gs").focus(); $("#gs").select(); });
+
+// ---------- global search ----------
+const gs = $("#gs"), gr = $("#gsr"); let items = [], hi = -1;
+const dest = m => (current === "trade" ? "#/trade/" : "#/token/") + m;
+function closeSearch() { gr.hidden = true; hi = -1; gs.setAttribute("aria-expanded", "false"); }
+function drawSearch() {
+  const q = gs.value.trim(), row = c => ({ href: dest(c.mint), html: `${D.avatar(c)}<span class="mn"><b>${esc(c.name)}</b><small>$${esc(c.symbol)} · ${usd(c.mc)}</small></span>`, q: c.symbol || c.name });
+  items = []; let head = "";
+  if (!q) { const rs = D.recent.searches(), rv = D.recent.views().map(D.coin).filter(Boolean).slice(0, 5);
+    if (rs.length) head += `<div class="sh">Recent searches<button class="link" data-clr="1">Clear</button></div>` + rs.map(s => `<button class="srow" data-q="${esc(s)}"><span class="mn"><b>${esc(s)}</b></span></button>`).join("");
+    if (rv.length) { head += `<div class="sh">Recently viewed</div>`; rv.forEach(c => items.push(row(c))); }
+    if (!rs.length && !rv.length) head = `<p class="muted pad">Search by name, ticker or mint address.</p>`;
+  } else {
+    M.coins.filter(c => U.matches(c, q)).sort((a, b) => b.mc - a.mc).slice(0, 8).forEach(c => items.push(row(c)));
+    if (D.isMint(q) && !D.coin(q)) items.push({ href: dest(q), html: `<span class="mn"><b>Open mint address</b><small>${esc(short(q, 8, 8))} · not in Sapling's list</small></span>`, q });
+    if (!items.length) head = `<p class="muted pad">${M.coins.length ? "No coins match." : "Loading coins…"}</p>`;
   }
-  render();
-  const m = location.hash.slice(1);
-  if (m) select(m);
+  gr.innerHTML = head + items.map((x, i) => `<a class="srow ${i === hi ? "on" : ""}" href="${esc(x.href)}" data-i="${i}" role="option">${x.html}</a>`).join("");
+  gr.hidden = false; gs.setAttribute("aria-expanded", "true");
 }
+gs.addEventListener("input", drawSearch); gs.addEventListener("focus", drawSearch);
+gs.addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (gr.hidden) drawSearch(); hi = (hi + (e.key === "ArrowDown" ? 1 : -1) + items.length) % (items.length || 1); drawSearch(); }
+  else if (e.key === "Enter") { const x = items[hi >= 0 ? hi : 0]; if (x) { D.recent.addSearch(x.q || gs.value); location.hash = x.href; gs.value = ""; closeSearch(); gs.blur(); } }
+});
+gr.addEventListener("click", e => {
+  const q = e.target.closest("[data-q]"); if (q) { gs.value = q.dataset.q; drawSearch(); gs.focus(); return; }
+  if (e.target.closest("[data-clr]")) { D.recent.clearSearches(); drawSearch(); return; }
+  const a = e.target.closest("a[data-i]"); if (a) { const x = items[+a.dataset.i]; D.recent.addSearch(x?.q || gs.value); gs.value = ""; closeSearch(); }
+});
 
-function visible() {
-  const q = S.q.toLowerCase();
-  let l = S.coins.filter(c => (S.tab==="all" || c.stage===S.tab) &&
-    (!q || [c.name,c.symbol,c.mint].some(x => String(x||"").toLowerCase().includes(q))));
-  const key = {mc:"mc",vol:"vol",new:"ts"}[S.sort];
-  return l.sort((a,b) => b[key]-a[key]);
+// ---------- ticker + boot ----------
+function ticker() {
+  const st = M.stats || {}, t = $("#ticker");
+  t.innerHTML = M.coins.length ? `<span>ZEC <b>${M.zecUsd ? "$" + M.zecUsd.toFixed(2) : "–"}</b></span><span>24h vol <b>${usd(st.volume24hUsd ?? M.coins.reduce((s, c) => s + c.vol, 0))}</b></span><span>Coins <b>${num(st.coinsLaunched ?? M.coins.length, 0)}</b></span>${M.live ? `<span class="live" title="Live data from Sapling">Live</span>` : `<span class="snap" title="Saved snapshot">Snapshot</span>`}` : "";
 }
-
-function render() {
-  $("#tabs").innerHTML = TABS.map(([k,l]) => `<button role="tab" data-t="${k}" aria-selected="${S.tab===k}">${l}</button>`).join("");
-  const l = visible();
-  $("#rows").innerHTML = l.length ? l.map(c => `<tr tabindex="0" data-m="${esc(c.mint)}" aria-selected="${S.sel===c.mint}">
-    <td><div class="coin">${c.imageUrl ? `<img src="${esc(c.imageUrl)}" alt="" loading="lazy">` : `<span class="ph"></span>`}
-      <div>${esc(c.name)}<small>$${esc(c.symbol)}${c.venue?`<span class="tag">${esc(c.venue==="launchlab"?"LaunchLab":c.venue)}</span>`:""}</small></div></div></td>
-    <td>${usd(c.mc)}</td><td>${usd(c.vol)}</td><td>${c.holderCount ?? "–"}</td>
-    <td>${c.holderRewards && c.taxBps ? (c.taxBps/100)+"%" : "–"}</td></tr>`).join("")
-    : `<tr><td colspan="5" class="empty">No coins match. Clear the search or switch tab.</td></tr>`;
-}
-
-async function select(mint) {
-  S.sel = mint; location.hash = mint; render();
-  const c = S.coins.find(x => x.mint===mint) || { mint, name: short(mint), symbol:"" };
-  const d = $("#detail");
-  d.innerHTML = `<h2>${esc(c.name)}</h2><div class="sub">$${esc(c.symbol)} · ${esc(c.mint)}</div>
-    <div class="price" id="price">…</div>
-    <div class="kv"><div><span>Market cap</span>${usd(c.mc)}</div><div><span>24h volume</span>${usd(c.vol)}</div>
-    <div><span>Stage</span>${esc(c.stage||"–")}</div><div><span>Holder fee</span>${c.holderRewards&&c.taxBps?(c.taxBps/100)+"% paid in ZEC":"none"}</div></div>
-    <div id="chart"></div>
-    <div class="actions"><a class="btn primary" target="_blank" rel="noopener" href="${esc(CFG.TERMINAL+mint)}">Swap on Sapling terminal</a>
-    <a class="btn" target="_blank" rel="noopener" href="${esc(CFG.COIN_PAGE+mint)}">Coin page</a>
-    <a class="btn" target="_blank" rel="noopener" href="https://dexscreener.com/solana/${esc(mint)}">DexScreener</a>
-    <a class="btn" target="_blank" rel="noopener" href="https://solscan.io/account/${esc(mint)}">Solscan</a></div>
-    <div id="trade"></div>
-    <h3>Recent trades</h3><table class="trades" id="trades"><tbody><tr><td class="empty">Loading…</td></tr></tbody></table>`;
-  if (window.Trade) Trade.mount(c);
-  try {
-    const cd = await get(`/api/coins/${mint}/candles?interval=1m`);
-    if (S.sel!==mint) return;
-    const last = cd[cd.length-1];
-    $("#price").textContent = last ? `${last.close.toExponential(3)} ZEC` : "–";
-    if (window.LightweightCharts && cd.length) {
-      const ch = LightweightCharts.createChart($("#chart"), { layout:{background:{color:"transparent"},textColor:"#a6abdc"}, grid:{vertLines:{visible:false},horzLines:{color:"#2e3585"}}, timeScale:{timeVisible:true}, autoSize:true });
-      ch.addCandlestickSeries({ upColor:"#7be0b0", downColor:"#ff8a8a", borderVisible:false, wickUpColor:"#7be0b0", wickDownColor:"#ff8a8a",
-        priceFormat:{type:"price",precision:12,minMove:1e-12} }).setData(cd.map(x => ({time:x.time,open:x.open,high:x.high,low:x.low,close:x.close})));
-      ch.timeScale().fitContent();
-    }
-  } catch { $("#price").textContent = "–"; $("#chart").innerHTML = `<p class="empty">Chart unavailable. Open the Sapling terminal for live charts.</p>`; }
-  try {
-    const tr = await get(`/api/coins/${mint}/trades?limit=15`);
-    if (S.sel!==mint) return;
-    $("#trades").innerHTML = tr.map(t => `<tr><td class="${t.isBuy?"buy":"sell"}">${t.isBuy?"Buy":"Sell"}</td><td>${(Number(t.quoteAmount)/1e8).toFixed(4)} ZEC</td><td>${usd(t.valueUsd)}</td><td>${esc(new Date(t.blockTime).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}))}</td><td><a href="https://solscan.io/tx/${esc(t.signature)}" target="_blank" rel="noopener">${esc(short(t.signature))}</a></td></tr>`).join("") || `<tr><td class="empty">No trades yet.</td></tr>`;
-  } catch { $("#trades").innerHTML = `<tr><td class="empty">Trades unavailable right now.</td></tr>`; }
-}
-
-$("#tabs").addEventListener("click", e => { const t=e.target.closest("[data-t]"); if(t){S.tab=t.dataset.t; render();} });
-$("#q").addEventListener("input", e => { S.q=e.target.value; render(); });
-$("#sort").addEventListener("change", e => { S.sort=e.target.value; render(); });
-const pick = e => { const r=e.target.closest("[data-m]"); if(r) select(r.dataset.m); };
-$("#rows").addEventListener("click", pick);
-$("#rows").addEventListener("keydown", e => { if(e.key==="Enter") pick(e); });
-load();
+D.on("market", ticker);
+window.addEventListener("online", () => { D.toast("Back online", { ttl: 1800 }); D.loadMarket(); });
+window.addEventListener("offline", () => D.toast("You're offline. Data will refresh when the connection returns.", { type: "error" }));
+D.loadMarket(); D.startPolling(); route();
 })();

@@ -1,23 +1,100 @@
-// Cloudflare Worker: (1) read-only CORS proxy for Sapling's JSON API, (2) a small Solana RPC relay for the swap UI.
-// Deploy: `npx wrangler deploy worker/cors-proxy.js --name sapling-dex-proxy --compatibility-date 2026-01-01`
-// Optional: set a secret RPC_URL (e.g. your Helius/Triton URL with key) in Worker Settings -> Variables and Secrets.
-// Without it the relay uses a free public RPC.
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" };
-const RPC_OK = new Set(["getBalance", "getTokenSupply", "getTokenAccountsByOwner", "getSignatureStatuses"]);
+// Cloudflare Worker for Sapling Community DEX. Three narrow jobs, nothing else:
+//   GET  /api/...   read-only proxy for Sapling's JSON API (Sapling sends no CORS headers)
+//   GET  /ds/...    read-only proxy for DexScreener token/pool lookups
+//   POST /rpc       Solana JSON-RPC relay, restricted to the read methods this app needs plus simulateTransaction
+// It is NOT an open relay: every path, method and parameter shape is allowlisted and validated.
+//
+// Deploy: npx wrangler deploy worker/cors-proxy.js --name sapling-dex-proxy --compatibility-date 2026-01-01
+// Optional settings (Worker -> Settings -> Variables and Secrets):
+//   RPC_URL          secret. Your own RPC endpoint (Helius, Triton...). Falls back to a free public RPC.
+//   ALLOWED_ORIGINS  comma-separated site origins, e.g. "https://dex.example.com,https://you.github.io".
+//                    When set, browsers on other sites are refused. When unset, any origin may call (fine for testing).
+// Also add a Cloudflare Rate Limiting rule for this route: the in-memory limiter below only covers a single isolate.
+
+const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
+const TOKEN_PROGRAMS = new Set(["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]);
+const SAPLING = "https://sapling.cash", DEXSCREENER = "https://api.dexscreener.com", DEFAULT_RPC = "https://solana-rpc.publicnode.com";
+const isObj = o => o && typeof o === "object" && !Array.isArray(o);
+const only = (o, keys) => isObj(o) && Object.keys(o).every(k => keys.includes(k));
+
+const RPC = {
+  getBalance: p => p.length === 1 && B58.test(p[0]),
+  getBlockHeight: p => p.length === 0,
+  getTokenSupply: p => p.length === 1 && B58.test(p[0]),
+  getTokenLargestAccounts: p => p.length === 1 && B58.test(p[0]),
+  getTokenAccountsByOwner: p => p.length === 3 && B58.test(p[0]) && only(p[1], ["mint", "programId"]) && (p[1].mint ? B58.test(p[1].mint) : TOKEN_PROGRAMS.has(p[1].programId)) && only(p[2], ["encoding"]) && p[2].encoding === "jsonParsed",
+  getSignatureStatuses: p => p.length >= 1 && p.length <= 2 && Array.isArray(p[0]) && p[0].length >= 1 && p[0].length <= 5 && p[0].every(s => SIG.test(s)) && (p[1] === undefined || (only(p[1], ["searchTransactionHistory"]) && typeof p[1].searchTransactionHistory === "boolean")),
+  getSignaturesForAddress: p => p.length >= 1 && p.length <= 2 && B58.test(p[0]) && (p[1] === undefined || (only(p[1], ["limit", "before"]) && (p[1].limit === undefined || (Number.isInteger(p[1].limit) && p[1].limit >= 1 && p[1].limit <= 50)) && (p[1].before === undefined || SIG.test(p[1].before)))),
+  getTransaction: p => p.length === 2 && SIG.test(p[0]) && only(p[1], ["encoding", "maxSupportedTransactionVersion"]) && p[1].encoding === "jsonParsed" && p[1].maxSupportedTransactionVersion === 0,
+  simulateTransaction: p => p.length === 2 && typeof p[0] === "string" && p[0].length > 100 && p[0].length <= 4000 && /^[A-Za-z0-9+/=]+$/.test(p[0]) && only(p[1], ["encoding", "sigVerify", "replaceRecentBlockhash", "commitment"]) && p[1].encoding === "base64" && p[1].sigVerify === false && p[1].commitment === "processed"
+};
+const SAP_TABS = new Set(["orchard", "graduating", "new"]), SAP_IV = new Set(["1m", "5m", "15m", "1h", "4h", "1d", "1w"]);
+const intIn = (v, lo, hi) => /^\d{1,3}$/.test(v) && +v >= lo && +v <= hi;
+
+// Best-effort per-isolate rate limit (a Cloudflare Rate Limiting rule is the real control).
+const hits = new Map();
+function limited(ip, max) {
+  const now = Date.now(), minute = Math.floor(now / 60000), k = ip + ":" + minute, n = (hits.get(k) || 0) + 1; hits.set(k, n);
+  if (hits.size > 5000) for (const key of hits.keys()) if (!key.endsWith(":" + minute)) hits.delete(key);
+  return n > max;
+}
+
+function corsFor(req, env) {
+  const list = (env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean), origin = req.headers.get("origin");
+  const h = { "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "600", "x-content-type-options": "nosniff", vary: "origin" };
+  if (!list.length) h["access-control-allow-origin"] = "*";
+  else if (origin && list.includes(origin)) h["access-control-allow-origin"] = origin;
+  return { h, allowed: !list.length || (origin && list.includes(origin)) };
+}
+const out = (body, status, cors, extra = {}) => new Response(body, { status, headers: { ...cors, "content-type": "text/plain;charset=utf-8", ...extra } });
+const json = (body, status, cors, extra = {}) => new Response(body, { status, headers: { ...cors, "content-type": "application/json", ...extra } });
+
+async function upstream(url, init, cors, ttl) {
+  try {
+    const up = await fetch(url, { ...init, signal: AbortSignal.timeout(8000), cf: ttl ? { cacheTtl: ttl, cacheEverything: true } : undefined });
+    const body = await up.arrayBuffer(); if (body.byteLength > 2_000_000) return out("Upstream response too large", 502, cors);
+    return json(body, up.status, cors, ttl && up.ok ? { "cache-control": `public, max-age=${ttl}` } : { "cache-control": "no-store" });
+  } catch { return out("Upstream timed out or failed", 504, cors); }
+}
+
 export default {
   async fetch(req, env) {
-    if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-    const u = new URL(req.url);
-    if (req.method === "POST" && u.pathname === "/rpc") {
-      let body; try { body = await req.json(); } catch { return new Response("Bad request", { status: 400, headers: CORS }); }
-      if (!body || Array.isArray(body) || !RPC_OK.has(body.method)) return new Response("Method not allowed", { status: 403, headers: CORS });
-      const up = await fetch(env.RPC_URL || "https://solana-rpc.publicnode.com", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-      return new Response(up.body, { status: up.status, headers: { ...CORS, "content-type": "application/json" } });
+    const { h: cors, allowed } = corsFor(req, env), u = new URL(req.url), ip = req.headers.get("cf-connecting-ip") || "unknown";
+    if (req.method === "OPTIONS") return new Response(null, { status: allowed ? 204 : 403, headers: cors });
+    if (!allowed) return out("Origin not allowed", 403, cors);
+    if (limited(ip, u.pathname === "/rpc" ? 120 : 300)) return out("Too many requests", 429, cors, { "retry-after": "30" });
+
+    // ---- Solana RPC relay ----
+    if (u.pathname === "/rpc") {
+      if (req.method !== "POST") return out("Method not allowed", 405, cors);
+      if (Number(req.headers.get("content-length") || 0) > 8192) return out("Request too large", 413, cors);
+      let text; try { text = await req.text(); } catch { return out("Bad request", 400, cors); }
+      if (text.length > 8192) return out("Request too large", 413, cors);
+      let b; try { b = JSON.parse(text); } catch { return out("Bad request", 400, cors); }
+      if (!isObj(b) || typeof b.method !== "string" || !Object.hasOwn(RPC, b.method) || !Array.isArray(b.params) || !RPC[b.method](b.params)) return out("Method or parameters not allowed", 403, cors);
+      // Forward a clean copy: nothing from the client except the validated method and params.
+      return upstream(env.RPC_URL || DEFAULT_RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: b.method, params: b.params }) }, cors, 0);
     }
-    if (req.method !== "GET" || !u.pathname.startsWith("/api/")) return new Response("Not found", { status: 404, headers: CORS });
-    const up = await fetch("https://sapling.cash" + u.pathname + u.search, { headers: { accept: "application/json" }, cf: { cacheTtl: 10, cacheEverything: true } });
-    const res = new Response(up.body, up);
-    for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
-    return res;
+    if (req.method !== "GET") return out("Method not allowed", 405, cors);
+
+    // ---- DexScreener (token pools) ----
+    const ds = u.pathname.match(/^\/ds\/tokens\/v1\/solana\/([^/]+)$/);
+    if (ds) {
+      const list = ds[1].split(",");
+      if (list.length < 1 || list.length > 30 || !list.every(a => B58.test(a))) return out("Bad token list", 400, cors);
+      return upstream(`${DEXSCREENER}/tokens/v1/solana/${list.join(",")}`, { headers: { accept: "application/json" } }, cors, 20);
+    }
+
+    // ---- Sapling API (read-only, fixed shapes) ----
+    const p = u.pathname, q = u.searchParams; let path = null, qs = new URLSearchParams();
+    if (p === "/api/stats") path = p;
+    else if (p === "/api/coins") { const t = q.get("tab"), l = q.get("limit"); if (t && SAP_TABS.has(t) && (!l || intIn(l, 1, 200))) { path = p; qs.set("tab", t); if (l) qs.set("limit", l); } }
+    else {
+      const m = p.match(/^\/api\/coins\/([1-9A-HJ-NP-Za-km-z]{32,44})\/(candles|trades)$/);
+      if (m) { path = p; if (m[2] === "candles") { const iv = q.get("interval"); if (iv && !SAP_IV.has(iv)) path = null; else if (iv) qs.set("interval", iv); } else { const l = q.get("limit"); if (l && !intIn(l, 1, 200)) path = null; else if (l) qs.set("limit", l); } }
+    }
+    if (!path) return out("Not found", 404, cors);
+    const s = qs.toString();
+    return upstream(SAPLING + path + (s ? "?" + s : ""), { headers: { accept: "application/json" } }, cors, 10);
   }
 };

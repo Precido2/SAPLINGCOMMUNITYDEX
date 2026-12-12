@@ -2,52 +2,52 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sapling Community DEX</title>
-<meta name="description" content="Community-built market browser for coins launched on Sapling, the Zcash-native launchpad.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<meta name="description" content="Community trading terminal for coins launched on Sapling: markets, charts, Jupiter-routed swaps, portfolio and watchlist on Solana.">
+<meta name="theme-color" content="#0c100e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; connect-src https:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f9e66'/%3E%3Cpath d='M16 26V14m0 0c0-4 3-7 8-7 0 5-3 8-8 8m0-1c0-3-2-5-6-5 0 4 2 6 6 6' fill='none' stroke='%230b1a12' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
+<!-- Pinned versions with integrity hashes. Update the version and the hash together. -->
+<script defer src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.0/lib/index.iife.min.js" integrity="sha384-1/Ll6ABlJDlMx1URcif2stL9Fxod/1rg71YHzGqTl6Bwzi0Vq993Jt/oVLFXfUgQ" crossorigin="anonymous"></script>
+<script defer src="config.js"></script>
+<script defer src="sample.js"></script>
+<script defer src="core.js"></script>
+<script defer src="wallet.js"></script>
+<script defer src="trade.js"></script>
+<script defer src="views.js"></script>
+<script defer src="token.js"></script>
+<script defer src="app.js"></script>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="./">Sapling Community DEX</a>
-  <div class="stats" id="stats" aria-live="polite"></div>
-  <div class="wal"><button class="btn" id="wallet">Connect wallet</button><div id="wmenu" hidden></div></div>
-</header>
-<main>
-  <section class="market" aria-label="Coin market">
-    <h1>Every coin launched on Sapling, priced in ZEC.</h1>
-    <div class="controls">
-      <div class="tabs" role="tablist" id="tabs"></div>
-      <input id="q" type="search" placeholder="Search name, ticker or mint" aria-label="Search coins">
-      <select id="sort" aria-label="Sort coins">
-        <option value="mc">Market cap</option>
-        <option value="vol">24h volume</option>
-        <option value="new">Newest</option>
-      </select>
-    </div>
-    <p class="notice" id="notice" hidden></p>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Coin</th><th>Market cap</th><th>24h volume</th><th>Holders</th><th>Holder fee</th></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-  </section>
-  <aside class="detail" id="detail" aria-label="Coin detail">
-    <p class="empty">Pick a coin to see its chart, pools and recent trades.</p>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+  <aside class="side" id="side" aria-label="Main navigation">
+    <a class="brand" href="#/trade"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f9e66"/><path d="M16 26V14m0 0c0-4 3-7 8-7 0 5-3 8-8 8m0-1c0-3-2-5-6-5 0 4 2 6 6 6" fill="none" stroke="#0b1a12" stroke-width="2.4" stroke-linecap="round"/></svg><span><b>Sapling</b><small>Community DEX</small></span></a>
+    <nav id="nav"></nav>
+    <p class="side-foot">Independent community project. Not affiliated with Sapling.</p>
   </aside>
-</main>
-<footer>
-  Independent community project. Not affiliated with Sapling Technologies, the Zcash Foundation or Electric Coin Co.
-  Swaps are routed by Jupiter and signed in your own wallet; this site never holds your keys. Coins can go to zero. Nothing here is advice.
-</footer>
-<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.0/lib/index.iife.min.js"></script>
-<script src="config.js"></script>
-<script src="sample.js"></script>
-<script src="trade.js"></script>
-<script src="app.js"></script>
+  <div class="scrim" id="scrim" data-a="menu-close" hidden></div>
+  <div class="col">
+    <header class="top">
+      <button class="icon-btn menu-btn" data-a="menu" aria-label="Open menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="search"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="gs" type="search" placeholder="Search name, ticker or mint" aria-label="Search coins" aria-expanded="false" aria-controls="gsr" autocomplete="off" spellcheck="false"><kbd>/</kbd>
+        <div class="sres" id="gsr" role="listbox" hidden></div></div>
+      <div class="ticker" id="ticker" aria-label="Market summary"></div>
+      <div class="wal"><button class="btn" id="wallet" aria-haspopup="menu" aria-expanded="false">Connect wallet</button><div id="wmenu" class="wmenu" role="menu" hidden></div></div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+    <footer class="foot">Independent community project, not affiliated with Sapling Technologies, the Zcash Foundation or Electric Coin Co. Swaps are routed by Jupiter and signed in your wallet; this site never holds keys or funds. These are small, volatile coins: only trade what you can afford to lose. Data from Sapling, Jupiter and DexScreener may be delayed or incomplete.</footer>
+  </div>
+</div>
+<nav class="bnav" id="bnav" aria-label="Quick navigation"></nav>
+<div id="toasts" aria-live="polite"></div>
+<noscript><p style="padding:24px;color:#e6ece8">This app needs JavaScript to run.</p></noscript>
 </body>
 </html>
