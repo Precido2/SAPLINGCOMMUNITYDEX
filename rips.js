@@ -664,11 +664,11 @@ const RipsCore = window.RipsCore = {
 const walletHTML = () => `<div class="rp-wal"><div class="rp-bal" title="Simulated balance. No real funds."><span>Demo balance</span><b>${sol(S.bal)} <small>SOL</small></b>${PX.sol > 0 ? `<small class="rp-usd">≈ ${usd2(S.bal / 1e6 * PX.sol)}</small>` : ""}</div>
   <div class="rp-bal" title="${PX.live ? "Live $RIPS price" : "Simulated $RIPS price until the coin launches"}"><span>$RIPS${PX.live ? "" : " (sim.)"}</span><b>${D.price(ripsPx())}</b></div>
   <button class="btn sm" data-r="top">+ 1 demo SOL</button><button class="btn sm" data-r="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm danger" data-r="reset">Reset demo</button></div>`;
-const TABS = [["packs", "Packs", "#/rips"], ["collection", "My collection", "#/rips/collection"], ["battles", "Battles", "#/rips/battles"], ["history", "Pack history", "#/rips/history"]];
+const TABS = [["packs", "Packs", "#/rips"], ["collection", "My collection", "#/rips/collection"], ["battles", "Battles", "#/rips/battles"], ["flywheel", "Flywheel", "#/rips/flywheel"], ["history", "Pack history", "#/rips/history"]];
 const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empty-art">${packImg(PACKS[0])}</div><b>${t}</b><p>${x}</p>${a}</div>`;
 
 V.rips = (root, r) => {
-  const tab = ["collection", "battles", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
+  const tab = ["collection", "battles", "flywheel", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
   let sel = PACKS[0], F = { rar: "all", q: "", sort: "new", group: true, st: "all" }, prevT = 0;
   root.innerHTML = `<div class="rp-demo-bar" role="note"><b>Demo mode</b><span>Simulated SOL and $RIPS only. Prices are live where available. No wallet, no real purchases, no transactions.</span></div>
     <header class="rp-head"><div><h1>SAPLING RIPS</h1><p>Rip packs. Discover tokens. Build your collection.</p></div><div id="rp-wal"></div></header>
@@ -701,6 +701,7 @@ V.rips = (root, r) => {
         <div class="rp-cta"><button class="btn primary rp-rip" data-r="rip" ${can ? "" : "disabled"}>Rip pack · ${p.price} SOL</button><button class="btn" data-r="inside">See cards inside</button>${can ? "" : `<span class="warn">Not enough demo SOL. <button class="link" data-r="top">Add 1 demo SOL</button></span>`}</div>
         <p class="hint">${pl.live >= 16 ? `Tokens are drawn at random from ${pl.live} coins on Sapling's list.` : "Live coin data isn't available, so sample coins are mixed in."} Nothing is bought on-chain.</p></div></section>
     <div id="rp-fund" class="rp-fund">${fundHTML()}</div>
+    <a class="fw-teaser" href="#/rips/flywheel"><span><b>Every rip turns the $RIPS flywheel</b><small>Pack trades make fees, holders get ZEC, and the House buys $RIPS back.</small></span><span class="btn sm">See how it works</span></a>
     <div class="rp-packs" role="radiogroup" aria-label="Choose a pack">${PACKS.map(x => `<button class="rp-pk" role="radio" aria-checked="${x.id === p.id}" data-pack="${x.id}" style="--pa:${x.a};--pb:${x.b}"><span class="rp-pk-art">${packImg(x)}</span><span><b>${esc(x.name)}</b><small>${x.price} SOL · ${x.cards} cards</small></span></button>`).join("")}</div>`;
   }
   const filtered = () => { const q = F.q.trim().toLowerCase(); return S.cards.filter(c => (F.rar === "all" || c.rarity === F.rar) && (F.st === "all" || (F.st === "sold") === !!c.sold) && (!q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))); };
@@ -742,11 +743,17 @@ V.rips = (root, r) => {
     body.innerHTML = U.spin("Loading battles…");
     D.lazy("battles.js").then(() => { if (alive && tab === "battles") battlesView(); }).catch(() => { if (alive) body.innerHTML = empty("Couldn't load battles", "Check your connection and reload the page.", `<a class="btn primary" href="#/rips/battles">Try again</a>`); });
   }
-  const paint = () => { paintWallet(); (tab === "packs" ? packsView : tab === "collection" ? collectionView : tab === "battles" ? battlesView : historyView)(); };
+  let fw = null;
+  function flywheelView() {
+    if (window.RipsFlywheel) { fw ||= window.RipsFlywheel.mount(body); fw.paint(); return; }
+    body.innerHTML = U.spin("Loading the flywheel…");
+    D.lazy("flywheel.js").then(() => { if (alive && tab === "flywheel") flywheelView(); }).catch(() => { if (alive) body.innerHTML = empty("Couldn't load the flywheel", "Check your connection and reload the page.", `<a class="btn primary" href="#/rips/flywheel">Try again</a>`); });
+  }
+  const paint = () => { paintWallet(); ({ packs: packsView, collection: collectionView, battles: battlesView, flywheel: flywheelView, history: historyView })[tab](); };
   const refresh = () => { if (ov) { paintWallet(); return; } paint(); }; // don't repaint the page while a pack is opening
   subs.add(refresh); paint(); if (tab === "packs") warm(sel);
   let alive = true;
-  const syncPx = async () => { await refreshPx(tab === "collection" ? heldMints() : []); if (!alive || ov) return; if (tab === "collection") paint(); else { paintWallet(); paintFund(); } };
+  const syncPx = async () => { await refreshPx(tab === "collection" ? heldMints() : []); if (!alive || ov) return; if (tab === "collection") paint(); else { paintWallet(); paintFund(); fw?.update(); } };
   syncPx(); const tm = tab === "packs" ? setInterval(() => { if (!document.hidden) syncPx(); }, 30000) : 0;
 
   const onClick = e => {
@@ -769,6 +776,6 @@ V.rips = (root, r) => {
   root.addEventListener("click", onClick);
   root.addEventListener("input", e => { if (e.target.id === "rp-q") { F.q = e.target.value; paintGrid(); } });
   root.addEventListener("change", e => { if (e.target.id === "rp-st") { F.st = e.target.value; paintGrid(); } if (e.target.id === "rp-sort") { F.sort = e.target.value; paintGrid(); } if (e.target.id === "rp-grp") { F.group = e.target.checked; paintGrid(); } });
-  return () => { alive = false; clearInterval(tm); subs.delete(refresh); bt?.destroy(); closeOverlay(); closeModals(); };
+  return () => { alive = false; clearInterval(tm); subs.delete(refresh); bt?.destroy(); fw?.destroy(); closeOverlay(); closeModals(); };
 };
 })();

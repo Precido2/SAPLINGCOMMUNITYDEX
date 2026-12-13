@@ -21,7 +21,7 @@ A static, no-build trading terminal for coins launched on [Sapling](https://sapl
 | `#/transactions` | On-chain wallet history with balance-change details, plus swaps submitted from this app |
 | `#/compare/<m1>,<m2>` | Side-by-side metrics and a rebased performance chart |
 | `#/settings` | Slippage and priority-fee defaults, local data controls |
-| `#/rips`, `#/rips/collection`, `#/rips/history` | Sapling Rips: a demo-only collectible pack-opening game funded through $RIPS (see below) |
+| `#/rips`, `#/rips/collection`, `#/rips/battles`, `#/rips/flywheel`, `#/rips/history` | Sapling Rips: a demo-only collectible pack-opening game funded through $RIPS (see below) |
 
 Old `#<mint>` deep links still open the token page.
 
@@ -136,3 +136,13 @@ Selling runs it backwards: each held coin is sold for $RIPS, and the $RIPS is sw
 - **Look**: uses the DEX's navy glass surfaces and Sapling green accents; cards, packs and the opening sequence carry the collectible styling.
 - **Storage**: `localStorage` key `dex.rips`. "Reset demo" clears it and restores the 1 SOL starting balance.
 - **Sound**: synthesized with WebAudio (no audio files), with a mute toggle. `uisound.js` adds a sharp click sound (one of three, picked at random) to every button app-wide; it can be switched off in Settings or with the Rips sound toggle. Animations respect `prefers-reduced-motion`.
+
+### $RIPS flywheel (planned, not live)
+
+`flywheel.js` (lazy-loaded from the Flywheel tab) explains the launch plan and estimates the fee flow. It moves no money.
+
+- **Launch**: a Raydium LaunchLab coin on sapling.cash, paired with ZEC. The House takes `RIPS_HOUSE_SUPPLY_PCT` of supply as the first buy.
+- **Fees per trade**: Sapling's 2% (0.5% each: $SAPLING burn, $SAPLING/ZEC pool, Sapling flywheel, treasury) plus `RIPS_CREATOR_PCT`, set to holder rewards in ZEC.
+- **Buybacks**: `RIPS_BUYBACK_PCT` of the House's 10% battle cut buys and burns $RIPS. Nothing automates this yet.
+- **Volume, not buy pressure**: each rip is a $RIPS buy followed by a Pool House sell.
+- Sapling's fees and rules can change; check [How it works](https://sapling.cash/how-it-works) before launch.
