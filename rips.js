@@ -31,9 +31,9 @@ const RARITY = [
 const RI = Object.fromEntries(RARITY.map((r, i) => [r.k, i]));
 // Odds are per card and each row sums to 100. Prices are simulated.
 const PACKS = [
-  { id: "seed", name: "Seed Pack", price: 0.02, cards: 4, a: "#3bd98a", b: "#0d4a31", ink: "#eafff3", burst: 1.7, desc: "Entry-level pack. Mostly common and uncommon finds, with a small shot at something shiny.", odds: { common: 70, uncommon: 23, rare: 5.5, epic: 1.3, legendary: 0.2 } },
-  { id: "grove", name: "Grove Pack", price: 0.05, cards: 5, a: "#4a9dff", b: "#0b2a6b", ink: "#e6f2ff", burst: 1.5, desc: "Mid-tier pack with a real chance at rare and epic cards.", odds: { common: 48, uncommon: 32, rare: 15, epic: 4.2, legendary: 0.8 } },
-  { id: "orchard", name: "Golden Orchard Pack", price: 0.1, cards: 6, a: "#ffd466", b: "#7a4a08", ink: "#fff8e1", burst: 1.15, desc: "Premium pack. Six cards with the best odds of the three, in gold foil packaging.", odds: { common: 24, uncommon: 34, rare: 27, epic: 12.5, legendary: 2.5 } }
+  { id: "seed", name: "Seed Pack", price: 0.02, cards: 4, a: "#3bd98a", b: "#0d4a31", ink: "#eafff3", burst: 1.7, desc: "Entry-level pack. Mostly common and uncommon finds, with a small shot at something shiny.", odds: { common: 76.4, uncommon: 19, rare: 3.5, epic: 0.95, legendary: 0.15 } },
+  { id: "grove", name: "Grove Pack", price: 0.05, cards: 5, a: "#4a9dff", b: "#0b2a6b", ink: "#e6f2ff", burst: 1.5, desc: "Mid-tier pack with a real chance at rare and epic cards.", odds: { common: 56, uncommon: 30, rare: 11, epic: 2.6, legendary: 0.4 } },
+  { id: "orchard", name: "Golden Orchard Pack", price: 0.1, cards: 6, a: "#ffd466", b: "#7a4a08", ink: "#fff8e1", burst: 1.15, desc: "Premium pack. Six cards with the best odds of the three, in gold foil packaging.", odds: { common: 32, uncommon: 36, rare: 22, epic: 8.5, legendary: 1.5 } }
 ];
 PACKS.forEach(p => { p.img = AS + "packs/" + p.id + ".webp"; p.charge = AS + "video/charge-" + p.id + ".mp4"; p.open = AS + "video/open-" + p.id + ".mp4"; });
 const FINISH = { common: [["Classic", 1]], uncommon: [["Classic", 70], ["Holographic", 30]], rare: [["Holographic", 80], ["Classic", 20]], epic: [["Holographic", 70], ["Gold Foil", 30]], legendary: [["Gold Foil", 1]] };
@@ -104,6 +104,13 @@ function sellAll() {
   S.bal += q.total; S.sales.unshift({ id: sid, ts, positions: q.positions, cards: q.cards, cost: q.cost, proceeds: q.total, items: q.list.map(r => ({ symbol: r.symbol, name: r.name, mint: r.mint, n: r.n, cost: r.cost, value: r.value, priced: r.priced > 0 })) });
   save(); return q;
 }
+const pct = v => String(v < 1 ? +v.toFixed(2) : +v.toFixed(1));
+// Expected figures per pack. The pack price is always fully split across the cards, so the simulated EV at pull time is exactly 1.00x.
+// Average allocation per card by rarity = price * rarityWeight / (cards * average weight); the +-25% jitter averages out.
+function packStats(p) {
+  const n = p.cards, priceU = Math.round(p.price * 1e6), avgW = RARITY.reduce((a, R) => a + p.odds[R.k] / 100 * R.w, 0);
+  return { n, priceU, rows: RARITY.map(R => ({ R, pr: p.odds[R.k] / 100, per: n * p.odds[R.k] / 100, alloc: Math.round(priceU * R.w / (n * avgW)) })) };
+}
 const better = (a, b) => RI[b.rarity] - RI[a.rarity] || b.alloc - a.alloc || b.ts - a.ts;
 
 // ---------- sound (WebAudio synth, no assets) ----------
@@ -128,6 +135,7 @@ const Snd = (() => {
       try { const n = Math.floor(c.sampleRate * 1.1), b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0); for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.5);
         const cv = c.createConvolver(), g = c.createGain(); cv.buffer = b; g.gain.value = .35; const o = c.createOscillator(), og = c.createGain(); o.type = "sine"; o.frequency.value = 880; og.gain.setValueAtTime(.0001, c.currentTime); og.gain.exponentialRampToValueAtTime(.12, c.currentTime + .01); og.gain.exponentialRampToValueAtTime(.0001, c.currentTime + .4); o.connect(og); og.connect(cv).connect(g).connect(c.destination); og.connect(c.destination); o.start(); o.stop(c.currentTime + .45); } catch {} },
     flip: () => tone(900, .06, { type: "triangle", v: .06 }),
+    tear: () => { for (let i = 0; i < 9; i++) noise(.025 + Math.random() * .03, { at: i * .03 + Math.random() * .015, f: 2200 + Math.random() * 5500, v: .12 + Math.random() * .16 }); noise(.32, { type: "bandpass", f: 900, to: 6500, v: .18 }); tone(120, .22, { to: 55, type: "triangle", v: .1 }); },
     reveal(ri) {
       if (ri === 0) return tone(N[0], .25, { v: .08 });
       if (ri === 1) { tone(N[0], .22, { v: .09 }); return tone(N[1], .3, { at: .08, v: .09 }); }
@@ -229,6 +237,8 @@ function packArt(p) {
   <text x="110" y="234" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="600" font-size="10.5" fill="${p.id === "seed" ? "#2b5a3d" : "#fff"}" fill-opacity=".9">${p.cards} CARDS · DEMO PACK</text>${gems}
   <rect x="76" y="280" width="68" height="20" rx="10" fill="#04100a" fill-opacity=".7"/><text x="110" y="294" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="700" font-size="12" fill="#fff">${p.price} SOL</text></svg>`;
 }
+const tornPoly = (() => { const z = Array.from({ length: 27 }, (_, k) => [100 - k * 100 / 26, 27 + (k % 2 ? 2.4 : -2.4) + Math.sin(k * 12.9898) * 1.2]), f = q => `${q[0].toFixed(1)}% ${q[1].toFixed(1)}%`;
+  return { top: `polygon(0 0,100% 0,${z.map(f).join(",")})`, bot: `polygon(${z.slice().reverse().map(f).join(",")},100% 100%,0 100%)` }; })();
 const CRACKS = ["M110,54 L96,80 L118,104 L92,132 L112,160 L100,190", "M110,54 L128,76 L112,98 L140,122 L124,150", "M16,54 L52,60 L70,50 L108,58 L150,50 L204,56", "M96,80 L60,92 L44,120", "M140,122 L176,134 L190,162"];
 const packImg = (p, cls = "") => `<img class="pk-img ${cls}" src="${p.img}" alt="" draggable="false" data-pk="${p.id}">`;
 const packPhoto = p => `<div class="pk-photo">${packImg(p)}<svg class="pk-cracks" viewBox="0 0 220 320" preserveAspectRatio="none" aria-hidden="true">${CRACKS.map((d, i) => `<path d="${d}" pathLength="1" style="--i:${i}"/>`).join("")}</svg></div>`;
@@ -299,6 +309,18 @@ function openCard(id) {
     if (e.target.closest("[data-m=share]")) openShare(c);
     if (e.target.closest("a[data-m=close]")) closeOverlay();
   });
+}
+function openInside(p) {
+  const { rows, n } = packStats(p), { coins, live } = pool(), pick = i => coins[(i * 3) % coins.length];
+  const cards = RARITY.map((R, i) => { const t = pick(i + 1); return { id: "SR-PREVIEW", pull: "preview", i, pack: p.id, ts: Date.now(), mint: t.mint, name: t.name, symbol: t.symbol, img: t.img, demo: t.demo, rarity: R.k, alloc: rows[i].alloc,
+    traits: { momentum: "Rising", volume: "Medium", cls: "Small", eco: "Sapling", finish: FINISH[R.k][0][0], edition: "Community" }, seed: hash(R.k + p.id) % 1e9 }; });
+  const tok = t => `<span class="rp-tok"><span class="rp-tok-l">${t.img ? `<img class="rp-img" src="${esc(t.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-s="${esc(t.symbol + t.name)}">` : mascot(t.symbol + t.name)}</span>$${esc(t.symbol)}</span>`;
+  const shown = coins.slice(0, 160);
+  openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:${p.a}">${esc(p.name)}</span><h2>What's inside</h2>
+    <p class="muted">${n} cards per pack, ${p.price} SOL (demo). Each card is a random token from the list below with a random rarity. The tokens in these examples are just samples.</p></div>
+    <div class="rp-in-row">${cards.map((c, i) => `<div class="rp-in-cell" style="--rc:${RARITY[i].c}"><div class="rp-in-card">${cardHTML(c)}</div><b>${RARITY[i].n}</b><span>${pct(p.odds[RARITY[i].k])}% per card</span><span>${+rows[i].per.toFixed(2)} per pack</span><span>~${sol(rows[i].alloc)} SOL each</span></div>`).join("")}</div>
+    <div class="rp-ev"><b>Simulated EV: 1.00×</b><p>The full ${p.price} SOL is always split across the ${n} cards you pull, bigger shares going to rarer cards, so value at pull time equals the price. It is not a prediction: what a card is worth later depends on market moves, and rarity says nothing about a token's price, safety or performance.</p></div>
+    <div><h3>Tokens that can appear (${coins.length}${live >= 16 ? "" : ", sample coins"})</h3><div class="rp-toks">${shown.map(tok).join("")}${coins.length > shown.length ? `<span class="rp-tok more">+${coins.length - shown.length} more</span>` : ""}</div><p class="hint">A token never shows up twice in the same pack, but can repeat across packs.</p></div>`, "inside");
 }
 const pctTxt = (v, c) => c > 0 ? `${v >= c ? "+" : ""}${((v / c - 1) * 100).toFixed(1)}%` : "";
 function openSell() {
@@ -382,7 +404,7 @@ function openPull(pull, mode) {
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", fresh ? "Opening " + pack.name : "Pack results"); el.style.setProperty("--pa", pack.a); el.style.setProperty("--pb", pack.b);
   el.innerHTML = `<canvas class="rp-fx" aria-hidden="true"></canvas><div class="rp-flash" aria-hidden="true"></div>
     <i class="rp-dust" aria-hidden="true"></i><div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
-    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
+    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck" style="--pimg:url(${pack.img});--zt:${tornPoly.top};--zb:${tornPoly.bot}">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div><div class="rp-sleeve" aria-hidden="true"><i class="sl-bot"></i><i class="sl-top"></i></div></div>`).join("") : ""}</div></div>
     <p class="rp-hint" aria-live="polite"></p><div class="rp-tray"></div><div class="rp-sum" hidden></div>`;
   document.body.append(el); document.body.classList.add("rp-lock");
   const fx = makeFx($(".rp-fx", el)), ctl = ov = { el, fx, dead: false, phase: el.dataset.phase, idx: 0, flipped: false, pull, pack, cards, next, skip, closeNow: closeOverlay };
@@ -409,11 +431,17 @@ function openPull(pull, mode) {
   }
   function next() {
     if (ctl.dead || ctl.phase !== "reveal") return; const c = cards[ctl.idx]; if (!c) return; const node = $(`.rp-c[data-i="${ctl.idx}"]`, el);
-    if (!ctl.flipped) { ctl.flipped = true; node.classList.add("on"); Snd.flip(); setTimeout(() => celebrate(c, node), reduced() ? 0 : 340 * T); hint(ctl.idx < n - 1 ? "Tap for the next card" : "Tap to see your full pull"); return; }
+    if (!ctl.flipped) {
+      ctl.flipped = true; const gap = reduced() ? 0 : 330, [cx, cy] = center(node); ctl.lock = performance.now() + gap + 650; Snd.tear(); node.classList.add("torn");
+      const r = node.getBoundingClientRect(); fx.burst(cx, r.top + r.height * .27, "#ffffff", 22, { sp: 5, up: 2 }); fx.burst(cx, r.top + r.height * .27, pack.a, 24, { sp: 6, up: 2 });
+      setTimeout(() => { if (ctl.dead) return; node.classList.add("on"); Snd.flip(); setTimeout(() => celebrate(c, node), reduced() ? 0 : 340 * T); }, gap);
+      hint(ctl.idx < n - 1 ? "Tap for the next card" : "Tap to see your full pull"); return;
+    }
+    if (performance.now() < (ctl.lock || 0)) return;
     ctl.flipped = false; delete el.dataset.hit; $(".rp-arena", el).classList.remove("legend"); node.classList.add("gone");
     $(".rp-tray", el).insertAdjacentHTML("beforeend", `<span class="rp-mini" style="--rc:${RARITY[RI[c.rarity]].c}">${cardHTML(c)}</span>`);
     ctl.idx++; $$(".rp-c", el).forEach(x => { x.style.setProperty("--d", Math.max(-1, Math.min(3, +x.dataset.i - ctl.idx))); x.style.zIndex = String(40 - Math.max(0, +x.dataset.i - ctl.idx)); x.classList.toggle("top", +x.dataset.i === ctl.idx); });
-    if (ctl.idx >= n) { hint(""); setTimeout(summary, 380 * T); } else hint(`Tap the card to reveal (${ctl.idx + 1} of ${n})`);
+    if (ctl.idx >= n) { hint(""); setTimeout(summary, 380 * T); } else hint(`Tap the card to tear it open (${ctl.idx + 1} of ${n})`);
   }
   function summary() {
     if (ctl.dead || ctl.phase === "summary") return; phase("summary"); delete el.dataset.hit; hint("");
@@ -455,7 +483,7 @@ function openPull(pull, mode) {
     if (useV) { try { vo.currentTime = 0; } catch {} vo.play().catch(() => {}); vo.classList.add("on"); if (!await step("tear", pack.burst * 1000)) return; }
     else { if (!await step("tear", 520 * T)) return; }
     Snd.burst(); flash("#ffffff", .85); fx.burst(px, py, "#fff4c4", 60, { sp: 9 }); fx.burst(px, py, pack.a, 70, { sp: 7 });
-    phase("reveal"); hint(`Tap the card to reveal (1 of ${n})`); el.focus({ preventScroll: true });
+    phase("reveal"); hint(`Tap the card to tear it open (1 of ${n})`); el.focus({ preventScroll: true });
   })();
 }
 document.addEventListener("keydown", e => {
@@ -493,14 +521,14 @@ V.rips = (root, r) => {
   function packsView() {
     const p = sel, s = stats(), pl = pool(), n = p.cards, price = Math.round(p.price * 1e6), can = S.bal >= price;
     const chance = ks => { const q = ks.reduce((a, k) => a + p.odds[k], 0) / 100; return +((1 - Math.pow(1 - q, n)) * 100).toFixed(1); };
-    const odds = RARITY.map((R, i) => `<li style="--rc:${R.c}"><span class="o-n">${gem(i)}${R.n}</span><span class="o-b"><i style="width:${Math.max(2, p.odds[R.k])}%"></i></span><span class="o-v">${+p.odds[R.k].toFixed(1)}%</span></li>`).join("");
+    const odds = RARITY.map((R, i) => `<li style="--rc:${R.c}"><span class="o-n">${gem(i)}${R.n}</span><span class="o-b"><i style="width:${Math.max(2, p.odds[R.k])}%"></i></span><span class="o-v">${pct(p.odds[R.k])}%</span></li>`).join("");
     const parts = Array.from({ length: 16 }, () => `<i style="--x:${rint(100)}%;--s:${3 + rint(7)}px;--d:${7 + rint(9)}s;--l:-${rint(14)}s"></i>`).join("");
     body.innerHTML = `${statStrip([["Packs ripped", s.packs, "in this browser"], ["Demo SOL spent", sol(s.spent), "simulated"], ["Tokens discovered", s.tokens, s.cards + " cards"], ["Legendary cards", s.leg, ""]])}
     <section class="rp-pick" style="--pa:${p.a};--pb:${p.b}"><div class="rp-hero"><div class="rp-parts" aria-hidden="true">${parts}</div><div class="rp-herowrap" id="rp-hero">${packImg(p, "pk-hero")}<video class="rp-vid rp-hv" muted playsinline preload="none" aria-hidden="true" tabindex="-1" data-src="${p.open}"></video></div><button class="btn sm rp-prev" data-r="prev">Preview opening</button></div>
       <div class="rp-detail"><div><h2>${esc(p.name)}</h2><p class="muted">${esc(p.desc)}</p></div>
-        <div class="rp-facts"><span><b>${p.price}</b> SOL (demo)</span><span><b>${n}</b> cards inside</span><span>Allocation <b>${p.price} SOL</b> split across ${n} tokens</span></div>
-        <div><h3>Chance for each card</h3><ul class="rp-odds">${odds}</ul><p class="hint">Per pack: ${chance(["rare", "epic", "legendary"])}% chance of a Rare or better, ${chance(["epic", "legendary"])}% Epic or better, ${chance(["legendary"])}% Legendary.</p></div>
-        <div class="rp-cta"><button class="btn primary rp-rip" data-r="rip" ${can ? "" : "disabled"}>Rip pack · ${p.price} SOL</button>${can ? "" : `<span class="warn">Not enough demo SOL. <button class="link" data-r="top">Add 1 demo SOL</button></span>`}</div>
+        <div class="rp-facts"><span><b>${p.price}</b> SOL (demo)</span><span><b>${n}</b> cards inside</span><span title="Simulated. The whole pack price is always split across the cards you pull, so value at pull time equals the price. What a card is worth later depends on price moves nobody can predict.">Simulated EV <b>1.00×</b></span></div>
+        <div><h3>Chance for each card</h3><ul class="rp-odds">${odds}</ul><p class="hint">About ${sol(price / n)} SOL allocated per card on average. Per pack: ${chance(["rare", "epic", "legendary"])}% chance of a Rare or better, ${chance(["epic", "legendary"])}% Epic or better, ${chance(["legendary"])}% Legendary.</p></div>
+        <div class="rp-cta"><button class="btn primary rp-rip" data-r="rip" ${can ? "" : "disabled"}>Rip pack · ${p.price} SOL</button><button class="btn" data-r="inside">See cards inside</button>${can ? "" : `<span class="warn">Not enough demo SOL. <button class="link" data-r="top">Add 1 demo SOL</button></span>`}</div>
         <p class="hint">${pl.live >= 16 ? `Tokens are drawn at random from ${pl.live} coins on Sapling's list.` : "Live coin data isn't available, so sample coins are mixed in."} Nothing is bought on-chain.</p></div></section>
     <div class="rp-packs" role="radiogroup" aria-label="Choose a pack">${PACKS.map(x => `<button class="rp-pk" role="radio" aria-checked="${x.id === p.id}" data-pack="${x.id}" style="--pa:${x.a};--pb:${x.b}"><span class="rp-pk-art">${packImg(x)}</span><span><b>${esc(x.name)}</b><small>${x.price} SOL · ${x.cards} cards</small></span></button>`).join("")}</div>`;
   }
@@ -550,6 +578,7 @@ V.rips = (root, r) => {
       const stop = () => { h.classList.remove("playing"); v.classList.remove("on"); v.pause(); }; v.onended = stop; setTimeout(stop, 4200); try { v.currentTime = 0; } catch {} v.muted = true; v.play().catch(stop); return; }
     if (r === "clear") { F = { ...F, rar: "all", q: "", st: "all" }; return collectionView(); }
     if (r === "reset") return confirmBox("Reset the demo?", "This clears your whole collection and pack history and puts your demo balance back to 1 SOL. It only affects this browser.", "Reset demo").then(ok => { if (!ok) return; S = def(); save(); closeOverlay(); D.toast("Demo reset", { ttl: 1800 }); changed(); });
+    if (r === "inside") return openInside(sel);
     if (r === "sell") return openSell();
     const sl = t.closest("[data-sale]"); if (sl) { const x = S.sales.find(y => y.id === sl.dataset.sale); if (x) openSaleDetail(x); return; }
     const pk = t.closest("[data-pack]"); if (pk) { sel = packOf(pk.dataset.pack); warm(sel); return packsView(); }
