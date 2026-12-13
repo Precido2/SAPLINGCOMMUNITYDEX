@@ -5,6 +5,7 @@
 "use strict";
 const D = window.DEX, M = D.market, { $, $$, esc, short } = D, U = D.ui;
 const V = window.Views = window.Views || {};
+const AS = "rips/", FRAME = k => AS + "frames/" + k + ".webp"; // artwork lives in /rips: packs, rarity frames, card back, effects, videos
 const TAU = Math.PI * 2, KEY = "rips", START = 1e6; // balances and allocations are integers in micro-SOL (1e-6) so sums stay exact
 const reduced = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -30,10 +31,11 @@ const RARITY = [
 const RI = Object.fromEntries(RARITY.map((r, i) => [r.k, i]));
 // Odds are per card and each row sums to 100. Prices are simulated.
 const PACKS = [
-  { id: "seed", name: "Seed Pack", price: 0.02, cards: 4, a: "#3bb97a", b: "#0d4a31", ink: "#eafff3", desc: "Entry-level pack. Mostly common and uncommon finds, with a small shot at something shiny.", odds: { common: 60, uncommon: 28, rare: 9, epic: 2.4, legendary: 0.6 } },
-  { id: "grove", name: "Grove Pack", price: 0.05, cards: 5, a: "#2fd4b4", b: "#0a4a52", ink: "#e6fffb", desc: "Mid-tier pack with a real chance at rare and epic cards.", odds: { common: 36, uncommon: 32, rare: 21, epic: 9, legendary: 2 } },
-  { id: "orchard", name: "Golden Orchard Pack", price: 0.1, cards: 6, a: "#ffd466", b: "#7a4a08", ink: "#fff8e1", desc: "Premium pack. Six cards, epic and legendary odds boosted, gold foil packaging.", odds: { common: 14, uncommon: 28, rare: 30, epic: 20, legendary: 8 } }
+  { id: "seed", name: "Seed Pack", price: 0.02, cards: 4, a: "#3bd98a", b: "#0d4a31", ink: "#eafff3", burst: 1.7, desc: "Entry-level pack. Mostly common and uncommon finds, with a small shot at something shiny.", odds: { common: 60, uncommon: 28, rare: 9, epic: 2.4, legendary: 0.6 } },
+  { id: "grove", name: "Grove Pack", price: 0.05, cards: 5, a: "#4a9dff", b: "#0b2a6b", ink: "#e6f2ff", burst: 1.5, desc: "Mid-tier pack with a real chance at rare and epic cards.", odds: { common: 36, uncommon: 32, rare: 21, epic: 9, legendary: 2 } },
+  { id: "orchard", name: "Golden Orchard Pack", price: 0.1, cards: 6, a: "#ffd466", b: "#7a4a08", ink: "#fff8e1", burst: 1.15, desc: "Premium pack. Six cards, epic and legendary odds boosted, gold foil packaging.", odds: { common: 14, uncommon: 28, rare: 30, epic: 20, legendary: 8 } }
 ];
+PACKS.forEach(p => { p.img = AS + "packs/" + p.id + ".webp"; p.charge = AS + "video/charge-" + p.id + ".mp4"; p.open = AS + "video/open-" + p.id + ".mp4"; });
 const FINISH = { common: [["Classic", 1]], uncommon: [["Classic", 70], ["Holographic", 30]], rare: [["Holographic", 80], ["Classic", 20]], epic: [["Holographic", 70], ["Gold Foil", 30]], legendary: [["Gold Foil", 1]] };
 const TRAITS = { momentum: ["Rising", "Stable", "Volatile"], volume: ["Low", "Medium", "High"], cls: ["Micro", "Small", "Mid"], eco: [["Sapling", 60], ["Solana", 40]], edition: [["Community", 60], ["Limited", 30], ["Genesis", 10]] };
 const DEMO_COINS = [["Mossy Moon", "MOSS"], ["Dewdrop", "DEW"], ["Bramble Bear", "BRMBL"], ["Fern Finance", "FERN"], ["Acorn Club", "ACORN"], ["Pollen Punk", "POLLN"], ["Canopy Cat", "CANPY"], ["Root Rocket", "ROOT"], ["Sprout Sloth", "SLOTH"], ["Petal Pup", "PETAL"], ["Moonbeam Maple", "MAPLE"], ["Lichen Lords", "LICHN"], ["Seedling Ape", "SEEDY"], ["Willow Whale", "WILLO"]].map(([name, symbol]) => ({ mint: null, name, symbol, img: "", demo: true }));
@@ -158,13 +160,18 @@ function mascot(seed) {
   return `<svg class="rc-mascot" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="300" height="300" aria-hidden="true"><rect width="100" height="100" fill="${dark}"/><circle cx="50" cy="56" r="36" fill="${body}"/><ellipse cx="38" cy="40" rx="14" ry="9" fill="${light}" opacity=".35"/><path d="M50 22c-1-9 5-16 15-17 0 9-5 15-15 17z" fill="#3bb97a"/><path d="M50 22c1-6-3-11-10-12 0 6 3 10 10 12z" fill="#2f9e66"/>${eyes}${extra}<circle cx="30" cy="62" r="5" fill="#ff8aa0" opacity=".45"/><circle cx="70" cy="62" r="5" fill="#ff8aa0" opacity=".45"/>${mouth}</svg>`;
 }
 const logo = c => c.img ? `<span class="rc-logo"><img class="rp-img" src="${esc(c.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-s="${esc(c.symbol + c.name)}"></span>` : `<span class="rc-logo">${mascot(c.symbol + c.name)}</span>`;
-document.addEventListener("error", e => { const i = e.target; if (i && i.tagName === "IMG" && i.classList.contains("rp-img")) i.replaceWith(Object.assign(document.createElement("span"), { innerHTML: mascot(i.dataset.s || "?") }).firstChild); }, true);
+document.addEventListener("error", e => {
+  const i = e.target; if (!i || i.tagName !== "IMG") return; const c = i.classList;
+  if (c.contains("rp-img")) i.replaceWith(Object.assign(document.createElement("span"), { innerHTML: mascot(i.dataset.s || "?") }).firstChild);
+  else if (c.contains("rc-frame")) { i.closest(".rc-art")?.classList.add("noframe"); i.remove(); }
+  else if (c.contains("pk-img")) i.replaceWith(Object.assign(document.createElement("span"), { innerHTML: packArt(packOf(i.dataset.pk)) }).firstChild);
+}, true);
 
 function cardHTML(c) {
   const ri = RI[c.rarity], R = RARITY[ri], t = c.traits, fin = t.finish.toLowerCase().replace(/\s/g, "");
   return `<div class="rc r-${c.rarity} f-${fin}${c.sold ? " sold" : ""}" data-card="${esc(c.id)}" style="--rc:${R.c};--rc2:${R.c2}"><div class="rc-in">
     <div class="rc-top"><span class="rc-rar">${gem(ri)}${R.n}</span><span class="rc-amt" title="Simulated allocation">${sol(c.alloc)} SOL</span></div>
-    <div class="rc-art">${artBg(c)}<i class="rc-rays"></i><i class="rc-tex"></i><i class="rc-spark"></i>${logo(c)}<i class="rc-vig"></i></div>
+    <div class="rc-art">${artBg(c)}<i class="rc-rays"></i><i class="rc-tex"></i><i class="rc-spark"></i>${logo(c)}<img class="rc-frame" src="${FRAME(c.rarity)}" alt="" draggable="false"><i class="rc-vig"></i></div>
     <div class="rc-id"><div class="rc-name">${esc(c.name)}</div><div class="rc-tick">$${esc(c.symbol)}</div></div>
     <div class="rc-traits"><span>${t.finish}</span><span>${t.edition}</span><span>${t.momentum}</span></div>
     <div class="rc-foot"><span class="rc-serial">No. ${esc(c.id.slice(3))}</span><span>Sim. ${sol(c.alloc)}</span></div>
@@ -217,7 +224,13 @@ function packArt(p) {
   <rect x="76" y="280" width="68" height="20" rx="10" fill="#04100a" fill-opacity=".7"/><text x="110" y="294" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="700" font-size="12" fill="#fff">${p.price} SOL</text></svg>`;
 }
 const CRACKS = ["M110,54 L96,80 L118,104 L92,132 L112,160 L100,190", "M110,54 L128,76 L112,98 L140,122 L124,150", "M16,54 L52,60 L70,50 L108,58 L150,50 L204,56", "M96,80 L60,92 L44,120", "M140,122 L176,134 L190,162"];
-const packSplit = p => { const s = packArt(p); return `<div class="pk-split"><div class="pk-half pk-body">${s}</div><div class="pk-half pk-top">${s}</div><svg class="pk-cracks" viewBox="0 0 220 320" aria-hidden="true">${CRACKS.map((d, i) => `<path d="${d}" pathLength="1" style="--i:${i}"/>`).join("")}</svg></div>`; };
+const packImg = (p, cls = "") => `<img class="pk-img ${cls}" src="${p.img}" alt="" draggable="false" data-pk="${p.id}">`;
+const packPhoto = p => `<div class="pk-photo">${packImg(p)}<svg class="pk-cracks" viewBox="0 0 220 320" preserveAspectRatio="none" aria-hidden="true">${CRACKS.map((d, i) => `<path d="${d}" pathLength="1" style="--i:${i}"/>`).join("")}</svg></div>`;
+// Videos are fetched ahead for the selected pack so the opening starts instantly; reused when the overlay opens.
+const VC = new Map();
+function vid(url, cls) { let v = VC.get(url); if (v) VC.delete(url); else { v = document.createElement("video"); v.src = url; }
+  v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "auto"; v.disablePictureInPicture = true; v.tabIndex = -1; v.setAttribute("playsinline", ""); v.setAttribute("aria-hidden", "true"); v.className = cls; return v; }
+function warm(p) { if (reduced() || navigator.connection?.saveData) return; [p.charge, p.open].forEach(u => { if (VC.has(u)) return; const v = document.createElement("video"); v.muted = true; v.preload = "auto"; v.src = u; v.load(); VC.set(u, v); }); }
 
 // ---------- particles for the opening ----------
 function makeFx(cv) {
@@ -313,10 +326,11 @@ async function drawShare(c) {
   const x = 190, y = 150, w = 700, h = 980; g.save(); g.shadowColor = rgba(R.c, .7); g.shadowBlur = 70; rrect(g, x, y, w, h, 44); const fr = g.createLinearGradient(x, y, x + w, y + h); fr.addColorStop(0, R.c); fr.addColorStop(.5, R.c2); fr.addColorStop(1, R.c); g.fillStyle = fr; g.fill(); g.restore();
   rrect(g, x + 12, y + 12, w - 24, h - 24, 34); g.fillStyle = "#07140f"; g.fill();
   g.textAlign = "left"; g.fillStyle = R.c; g.font = `700 28px ${sans}`; g.fillText(R.n.toUpperCase(), x + 40, y + 70); g.textAlign = "right"; g.fillStyle = "#e9fff3"; g.fillText(`${sol(c.alloc)} SOL`, x + w - 40, y + 70);
-  const ax = x + 40, ay = y + 100, aw = w - 80, ah = 480; g.save(); rrect(g, ax, ay, aw, ah, 26); g.clip();
+  const ax = x + 40, ay = y + 100, aw = w - 80, ah = 600; g.save(); rrect(g, ax, ay, aw, ah, 26); g.clip();
   const art = await svgImg(artBg(c).replace(/id="ab\d+"/, 'id="sg"').replace(/url\(#ab\d+\)/, "url(#sg)")); if (art) g.drawImage(art, ax, ay, aw, ah); else { g.fillStyle = R.c2; g.fillRect(ax, ay, aw, ah); } g.restore();
-  const cx = ax + aw / 2, cy = ay + ah / 2, lr = 150; let li = c.img ? await loadImg(c.img, true) : null; if (!li) li = await svgImg(mascot(c.symbol + c.name));
-  g.save(); g.shadowColor = rgba(R.c, .8); g.shadowBlur = 50; g.beginPath(); g.arc(cx, cy, lr + 8, 0, TAU); g.fillStyle = R.c; g.fill(); g.restore(); g.save(); g.beginPath(); g.arc(cx, cy, lr, 0, TAU); g.clip(); g.fillStyle = "#06130d"; g.fillRect(cx - lr, cy - lr, lr * 2, lr * 2); if (li) g.drawImage(li, cx - lr, cy - lr, lr * 2, lr * 2); g.restore();
+  const cx = ax + aw / 2, cy = ay + ah * .49, lr = Math.round(aw * .545 / 2); const frm = await loadImg(FRAME(c.rarity)); let li = c.img ? await loadImg(c.img, true) : null; if (!li) li = await svgImg(mascot(c.symbol + c.name));
+  g.save(); g.beginPath(); g.arc(cx, cy, lr, 0, TAU); g.clip(); g.fillStyle = "#06130d"; g.fillRect(cx - lr, cy - lr, lr * 2, lr * 2); if (li) g.drawImage(li, cx - lr, cy - lr, lr * 2, lr * 2); g.restore();
+  if (frm) { g.save(); rrect(g, ax, ay, aw, ah, 26); g.clip(); g.drawImage(frm, ax - aw * .03, ay - ah * .03, aw * 1.06, ah * 1.06); g.restore(); } else { g.beginPath(); g.arc(cx, cy, lr, 0, TAU); g.strokeStyle = R.c; g.lineWidth = 10; g.stroke(); }
   g.textAlign = "center"; g.fillStyle = "#fff"; g.font = `800 56px ${serif}`; let nm = c.name; while (g.measureText(nm).width > aw && nm.length > 4) nm = nm.slice(0, -2); g.fillText(nm === c.name ? nm : nm + "…", W / 2, ay + ah + 78);
   g.fillStyle = R.c; g.font = `600 34px ${sans}`; g.fillText("$" + c.symbol, W / 2, ay + ah + 124);
   const tr = [c.traits.finish, c.traits.edition, c.traits.momentum]; g.font = `600 24px ${sans}`; const tw = tr.map(t => g.measureText(t).width + 40), tot = tw.reduce((a, b) => a + b, 0) + 16 * 2; let px = W / 2 - tot / 2;
@@ -354,15 +368,15 @@ function startRip(pack) {
   S.bal -= g.priceU; S.spent += g.priceU; S.packs.unshift(g.pull); S.cards.unshift(...g.cards); save(); // the result is fixed and saved before any animation runs
   Snd.unlock(); changed(); openPull(g.pull, "fresh");
 }
-function closeOverlay() { const o = ov; ov = null; busy = false; if (o) { o.dead = true; o.fx?.destroy(); o.el.remove(); document.body.classList.remove("rp-lock"); changed(); } }
+function closeOverlay() { const o = ov; ov = null; busy = false; if (o) { warm(o.pack); o.dead = true; o.fx?.destroy(); o.el.remove(); document.body.classList.remove("rp-lock"); changed(); } }
 function openPull(pull, mode) {
   closeOverlay(); busy = mode === "fresh";
   const pack = packOf(pull.packId), cards = pullCards(pull), fresh = mode === "fresh", n = cards.length, T = reduced() ? .25 : 1;
   const el = document.createElement("div"); el.className = "rp-ov"; el.dataset.phase = fresh ? "enter" : "reveal"; el.tabIndex = -1;
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", fresh ? "Opening " + pack.name : "Pack results"); el.style.setProperty("--pa", pack.a); el.style.setProperty("--pb", pack.b);
   el.innerHTML = `<canvas class="rp-fx" aria-hidden="true"></canvas><div class="rp-flash" aria-hidden="true"></div>
-    <div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
-    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-packwrap">${fresh ? packSplit(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${i};--i:${i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
+    <i class="rp-dust" aria-hidden="true"></i><div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
+    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${i};--i:${i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
     <p class="rp-hint" aria-live="polite"></p><div class="rp-tray"></div><div class="rp-sum" hidden></div>`;
   document.body.append(el); document.body.classList.add("rp-lock");
   const fx = makeFx($(".rp-fx", el)), ctl = ov = { el, fx, dead: false, phase: el.dataset.phase, idx: 0, flipped: false, pull, pack, cards, next, skip, closeNow: closeOverlay };
@@ -380,8 +394,9 @@ function openPull(pull, mode) {
   function celebrate(c, node) {
     if (ctl.dead) return; const ri = RI[c.rarity], R = RARITY[ri], [x, y] = center(node); Snd.reveal(ri); el.dataset.hit = ri;
     fx.burst(x, y, R.c, [14, 28, 50, 90, 130][ri], { sp: [4, 5, 6.5, 8, 10][ri] });
-    if (ri === 3 || ri === 4) bolts(x, y, R.c, ri === 4 ? 7 : 4);
-    if (ri >= 2) { const ring = document.createElement("i"); ring.className = "rp-ring"; ring.style.cssText = `left:${x}px;top:${y}px;--rc:${R.c}`; el.append(ring); setTimeout(() => ring.remove(), 1100); flash(R.c, [0, 0, .28, .5, .9][ri]); }
+    if (ri === 4) bolts(x, y, R.c, 6);
+    { const FXI = ["", "burst-green", "ring-blue", "ring-purple", "burst-gold"][ri]; if (FXI) { const im = document.createElement("img"); im.className = "rp-fximg"; im.src = AS + "fx/" + FXI + ".webp"; im.alt = ""; const cw = node.getBoundingClientRect().width; im.style.cssText = `left:${x}px;top:${y}px;--s:${Math.round(cw * (ri === 4 ? 5.2 : 3.6))}px`; el.append(im); setTimeout(() => im.remove(), 1700); } }
+    if (ri >= 2) flash(R.c, [0, 0, .28, .5, .9][ri]);
     if (ri >= 3) shake(ri === 4 ? 650 : 350);
     if (ri === 4) { fx.confetti(["#ffd466", "#fff4c4", "#ffb020", "#3bb97a", "#ffffff"]); $(".rp-arena", el).classList.add("legend"); }
     if (ri >= 2) { const b = document.createElement("div"); b.className = "rp-banner"; b.style.setProperty("--rc", R.c); b.textContent = ["", "", "Rare pull", "Epic pull", "Legendary pull!"][ri]; el.append(b); setTimeout(() => b.remove(), 1700); }
@@ -397,7 +412,7 @@ function openPull(pull, mode) {
   function summary() {
     if (ctl.dead || ctl.phase === "summary") return; phase("summary"); delete el.dataset.hit; hint("");
     const best = cards.length ? cards[cards.length - 1] : null, price = Math.round(pack.price * 1e6), tot = cards.reduce((s, c) => s + c.alloc, 0);
-    const sm = $(".rp-sum", el); sm.hidden = false; $("[data-o=skip]", el).hidden = true; $("[data-o=close]", el).hidden = false;
+    const sm = $(".rp-sum", el); sm.hidden = false; sm.dataset.best = RI[pull.best]; $("[data-o=skip]", el).hidden = true; $("[data-o=close]", el).hidden = false;
     sm.innerHTML = `<div class="rp-sum-in"><h2>${fresh ? esc(pack.name) + " opened" : "Pull from " + esc(dt(pull.ts))}</h2>
       <p class="muted">${cards.length} cards · best pull <b style="color:${RARITY[RI[pull.best]].c}">${RARITY[RI[pull.best]].n}</b> · ${sol(tot)} SOL simulated allocation · demo only</p>
       <div class="rp-sum-grid">${cards.slice().reverse().map((c, i) => `<button class="rp-cell${i === 0 ? " best" : ""}" data-open="${esc(c.id)}" style="--i:${i}" aria-label="${esc(c.name)}, ${RARITY[RI[c.rarity]].n}">${cardHTML(c)}</button>`).join("")}</div>
@@ -419,12 +434,21 @@ function openPull(pull, mode) {
   $(".rp-c", el)?.classList.add("top");
   if (!fresh) { summary(); return; }
   hint("");
+  let vc = null, vo = null;
+  if (!reduced()) { vc = vid(pack.charge, "rp-vid rp-vc"); vo = vid(pack.open, "rp-vid rp-vo"); $(".rp-vstage", el).append(vc, vo); }
+  const ready = v => v.readyState >= 2 ? 1 : new Promise(r => { v.addEventListener("canplay", r, { once: true }); v.addEventListener("error", r, { once: true }); });
+  const vOK = v => !!v && v.readyState >= 2 && !v.error;
   (async () => {
     const step = async (p, ms) => { if (ctl.dead || ctl.phase === "summary") return false; phase(p); await sleep(ms); return !ctl.dead && ctl.phase === p; };
-    Snd.whoosh(); if (!await step("enter", 560 * T)) return;
-    Snd.charge(); if (!await step("charge", 1050 * T)) return;
-    Snd.rip(); const [px, py] = center($(".rp-packwrap", el)); flash("#ffffff", .85); fx.burst(px, py, "#fff4c4", 60, { sp: 9 }); fx.burst(px, py, pack.a, 70, { sp: 7 });
-    if (!await step("tear", 520 * T)) return;
+    Snd.whoosh(); phase("enter"); await Promise.all([sleep(560 * T), vc ? Promise.race([Promise.all([ready(vc), ready(vo)]), sleep(700)]) : 0]);
+    if (ctl.dead || ctl.phase !== "enter") return;
+    const useV = vOK(vc) && vOK(vo); el.dataset.vid = useV ? "1" : "0";
+    if (useV) { try { vc.currentTime = 0; } catch {} vc.play().catch(() => {}); vc.classList.add("on"); }
+    Snd.charge(); if (!await step("charge", (useV ? 1150 : 1050) * T)) return;
+    Snd.rip(); const [px, py] = center($(".rp-packwrap", el));
+    if (useV) { try { vo.currentTime = 0; } catch {} vo.play().catch(() => {}); vo.classList.add("on"); if (!await step("tear", pack.burst * 1000)) return; }
+    else { if (!await step("tear", 520 * T)) return; }
+    flash("#ffffff", .85); fx.burst(px, py, "#fff4c4", 60, { sp: 9 }); fx.burst(px, py, pack.a, 70, { sp: 7 });
     phase("reveal"); hint(`Tap the card to reveal (1 of ${n})`); el.focus({ preventScroll: true });
   })();
 }
@@ -447,7 +471,7 @@ document.addEventListener("pointerout", e => { const rc = e.target.closest?.(".r
 const walletHTML = () => `<div class="rp-wal"><div class="rp-bal" title="Simulated balance. No real funds."><span>Demo balance</span><b>${sol(S.bal)} <small>SOL</small></b></div>
   <button class="btn sm" data-r="top">+ 1 demo SOL</button><button class="btn sm" data-r="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm danger" data-r="reset">Reset demo</button></div>`;
 const TABS = [["packs", "Packs", "#/rips"], ["collection", "My collection", "#/rips/collection"], ["history", "Pack history", "#/rips/history"]];
-const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empty-art">${packSplit(PACKS[0])}</div><b>${t}</b><p>${x}</p>${a}</div>`;
+const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empty-art">${packImg(PACKS[0])}</div><b>${t}</b><p>${x}</p>${a}</div>`;
 
 V.rips = (root, r) => {
   const tab = ["collection", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
@@ -466,13 +490,13 @@ V.rips = (root, r) => {
     const odds = RARITY.map((R, i) => `<li style="--rc:${R.c}"><span class="o-n">${gem(i)}${R.n}</span><span class="o-b"><i style="width:${Math.max(2, p.odds[R.k])}%"></i></span><span class="o-v">${+p.odds[R.k].toFixed(1)}%</span></li>`).join("");
     const parts = Array.from({ length: 16 }, () => `<i style="--x:${rint(100)}%;--s:${3 + rint(7)}px;--d:${7 + rint(9)}s;--l:-${rint(14)}s"></i>`).join("");
     body.innerHTML = `${statStrip([["Packs ripped", s.packs, "in this browser"], ["Demo SOL spent", sol(s.spent), "simulated"], ["Tokens discovered", s.tokens, s.cards + " cards"], ["Legendary cards", s.leg, ""]])}
-    <section class="rp-pick" style="--pa:${p.a};--pb:${p.b}"><div class="rp-hero"><div class="rp-parts" aria-hidden="true">${parts}</div><div class="rp-herowrap ${prevT ? "prev" : ""}" id="rp-hero">${packSplit(p)}</div><button class="btn sm rp-prev" data-r="prev">Preview opening</button></div>
+    <section class="rp-pick" style="--pa:${p.a};--pb:${p.b}"><div class="rp-hero"><div class="rp-parts" aria-hidden="true">${parts}</div><div class="rp-herowrap" id="rp-hero">${packImg(p, "pk-hero")}<video class="rp-vid rp-hv" muted playsinline preload="none" aria-hidden="true" tabindex="-1" data-src="${p.open}"></video></div><button class="btn sm rp-prev" data-r="prev">Preview opening</button></div>
       <div class="rp-detail"><div><h2>${esc(p.name)}</h2><p class="muted">${esc(p.desc)}</p></div>
         <div class="rp-facts"><span><b>${p.price}</b> SOL (demo)</span><span><b>${n}</b> cards inside</span><span>Allocation <b>${p.price} SOL</b> split across ${n} tokens</span></div>
         <div><h3>Chance for each card</h3><ul class="rp-odds">${odds}</ul><p class="hint">Per pack: ${chance(["rare", "epic", "legendary"])}% chance of a Rare or better, ${chance(["epic", "legendary"])}% Epic or better, ${chance(["legendary"])}% Legendary.</p></div>
         <div class="rp-cta"><button class="btn primary rp-rip" data-r="rip" ${can ? "" : "disabled"}>Rip pack · ${p.price} SOL</button>${can ? "" : `<span class="warn">Not enough demo SOL. <button class="link" data-r="top">Add 1 demo SOL</button></span>`}</div>
         <p class="hint">${pl.live >= 16 ? `Tokens are drawn at random from ${pl.live} coins on Sapling's list.` : "Live coin data isn't available, so sample coins are mixed in."} Nothing is bought on-chain.</p></div></section>
-    <div class="rp-packs" role="radiogroup" aria-label="Choose a pack">${PACKS.map(x => `<button class="rp-pk" role="radio" aria-checked="${x.id === p.id}" data-pack="${x.id}" style="--pa:${x.a};--pb:${x.b}"><span class="rp-pk-art">${packArt(x)}</span><span><b>${esc(x.name)}</b><small>${x.price} SOL · ${x.cards} cards</small></span></button>`).join("")}</div>`;
+    <div class="rp-packs" role="radiogroup" aria-label="Choose a pack">${PACKS.map(x => `<button class="rp-pk" role="radio" aria-checked="${x.id === p.id}" data-pack="${x.id}" style="--pa:${x.a};--pb:${x.b}"><span class="rp-pk-art">${packImg(x)}</span><span><b>${esc(x.name)}</b><small>${x.price} SOL · ${x.cards} cards</small></span></button>`).join("")}</div>`;
   }
   const filtered = () => { const q = F.q.trim().toLowerCase(); return S.cards.filter(c => (F.rar === "all" || c.rarity === F.rar) && (F.st === "all" || (F.st === "sold") === !!c.sold) && (!q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))); };
   function groupList(list) {
@@ -509,19 +533,20 @@ V.rips = (root, r) => {
   }
   const paint = () => { paintWallet(); (tab === "packs" ? packsView : tab === "collection" ? collectionView : historyView)(); };
   const refresh = () => { if (ov) { paintWallet(); return; } paint(); }; // don't repaint the page while a pack is opening
-  subs.add(refresh); paint();
+  subs.add(refresh); paint(); if (tab === "packs") warm(sel);
 
   const onClick = e => {
     const t = e.target, r = t.closest("[data-r]")?.dataset.r;
     if (r === "rip") return startRip(sel);
     if (r === "top") { S.bal += START; save(); D.toast("Added 1 demo SOL", { ttl: 1500 }); return changed(); }
     if (r === "mute") { S.muted = !S.muted; save(); return changed(); }
-    if (r === "prev") { prevT = 1; const h = $("#rp-hero", root); h?.classList.remove("prev"); void h?.offsetWidth; h?.classList.add("prev"); setTimeout(() => { prevT = 0; h?.classList.remove("prev"); }, 2200); return; }
+    if (r === "prev") { const h = $("#rp-hero", root), v = $(".rp-hv", root); if (!h || !v || h.classList.contains("playing")) return; if (!v.src) v.src = v.dataset.src; h.classList.add("playing"); v.classList.add("on");
+      const stop = () => { h.classList.remove("playing"); v.classList.remove("on"); v.pause(); }; v.onended = stop; setTimeout(stop, 4200); try { v.currentTime = 0; } catch {} v.muted = true; v.play().catch(stop); return; }
     if (r === "clear") { F = { ...F, rar: "all", q: "", st: "all" }; return collectionView(); }
     if (r === "reset") return confirmBox("Reset the demo?", "This clears your whole collection and pack history and puts your demo balance back to 1 SOL. It only affects this browser.", "Reset demo").then(ok => { if (!ok) return; S = def(); save(); closeOverlay(); D.toast("Demo reset", { ttl: 1800 }); changed(); });
     if (r === "sell") return openSell();
     const sl = t.closest("[data-sale]"); if (sl) { const x = S.sales.find(y => y.id === sl.dataset.sale); if (x) openSaleDetail(x); return; }
-    const pk = t.closest("[data-pack]"); if (pk) { sel = packOf(pk.dataset.pack); return packsView(); }
+    const pk = t.closest("[data-pack]"); if (pk) { sel = packOf(pk.dataset.pack); warm(sel); return packsView(); }
     const rr = t.closest("[data-rar]"); if (rr) { F.rar = rr.dataset.rar; return collectionView(); }
     const op = t.closest("[data-open]"); if (op) return openCard(op.dataset.open);
     const h = t.closest("[data-hist]"); if (h) { const pull = S.packs.find(x => x.id === h.dataset.hist); if (pull) openPull(pull, "review"); }
