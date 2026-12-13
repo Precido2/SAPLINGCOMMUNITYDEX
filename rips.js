@@ -39,12 +39,12 @@ const TRAITS = { momentum: ["Rising", "Stable", "Volatile"], volume: ["Low", "Me
 const DEMO_COINS = [["Mossy Moon", "MOSS"], ["Dewdrop", "DEW"], ["Bramble Bear", "BRMBL"], ["Fern Finance", "FERN"], ["Acorn Club", "ACORN"], ["Pollen Punk", "POLLN"], ["Canopy Cat", "CANPY"], ["Root Rocket", "ROOT"], ["Sprout Sloth", "SLOTH"], ["Petal Pup", "PETAL"], ["Moonbeam Maple", "MAPLE"], ["Lichen Lords", "LICHN"], ["Seedling Ape", "SEEDY"], ["Willow Whale", "WILLO"]].map(([name, symbol]) => ({ mint: null, name, symbol, img: "", demo: true }));
 
 // ---------- demo state (localStorage via D.store) ----------
-const def = () => ({ bal: START, spent: 0, packs: [], cards: [], muted: false });
+const def = () => ({ bal: START, spent: 0, packs: [], cards: [], sales: [], muted: false });
 const isCard = c => c && typeof c.id === "string" && c.rarity in RI && Number.isFinite(c.alloc) && typeof c.pull === "string" && c.traits;
 function load() {
   const s = D.store.get(KEY, null), d = def(); if (!s || typeof s !== "object") return d;
   return { bal: Number.isFinite(s.bal) ? Math.max(0, Math.round(s.bal)) : d.bal, spent: Number.isFinite(s.spent) ? Math.max(0, Math.round(s.spent)) : 0,
-    packs: Array.isArray(s.packs) ? s.packs.filter(p => p && typeof p.id === "string" && Array.isArray(p.ids)) : [], cards: Array.isArray(s.cards) ? s.cards.filter(isCard) : [], muted: !!s.muted };
+    packs: Array.isArray(s.packs) ? s.packs.filter(p => p && typeof p.id === "string" && Array.isArray(p.ids)) : [], cards: Array.isArray(s.cards) ? s.cards.filter(isCard) : [], sales: Array.isArray(s.sales) ? s.sales.filter(x => x && typeof x.id === "string" && Number.isFinite(x.proceeds)) : [], muted: !!s.muted };
 }
 let S = load();
 const save = () => D.store.set(KEY, S);
@@ -53,7 +53,7 @@ const subs = new Set(); const changed = () => subs.forEach(f => { try { f(); } c
 // ---------- pool, generation, accounting ----------
 function pool() {
   const live = (M.coins || []).filter(c => D.isMint(c.mint) && c.symbol).map(c => ({ mint: c.mint, name: String(c.name || c.symbol).slice(0, 28), symbol: String(c.symbol).replace(/^\$/, "").slice(0, 10),
-    img: D.safeUrl(c.imageUrl || c.ds?.info?.imageUrl || c.img || ""), demo: false }));
+    img: D.safeUrl(c.imageUrl || c.ds?.info?.imageUrl || c.img || ""), px: c.priceUsd > 0 ? Number(c.priceUsd) : null, demo: false }));
   const coins = live.length >= 16 ? live : live.concat(DEMO_COINS);
   return { coins, live: live.length };
 }
@@ -70,7 +70,7 @@ function generate(pack) {
   const priceU = Math.round(pack.price * 1e6), { coins } = pool(), picks = sample(coins, pack.cards);
   const rars = picks.map(() => pickW(RARITY, r => pack.odds[r.k]).k).sort((a, b) => RI[a] - RI[b]); // best pull comes last
   const amts = allocate(priceU, rars), pullId = "P" + hex(10), ts = Date.now();
-  const cards = picks.map((t, i) => ({ id: "SR-" + hex(8), pull: pullId, i, pack: pack.id, ts, mint: t.mint, name: t.name, symbol: t.symbol, img: t.img, demo: t.demo,
+  const cards = picks.map((t, i) => ({ id: "SR-" + hex(8), pull: pullId, i, pack: pack.id, ts, mint: t.mint, name: t.name, symbol: t.symbol, img: t.img, demo: t.demo, px: t.px || null,
     rarity: rars[i], alloc: amts[i], traits: traitsFor(rars[i]), seed: rint(1e9) }));
   return { priceU, cards, pull: { id: pullId, packId: pack.id, price: priceU, ts, ids: cards.map(c => c.id), best: rars[rars.length - 1], total: amts.reduce((a, b) => a + b, 0) } };
 }
@@ -78,9 +78,28 @@ const cardMap = () => new Map(S.cards.map(c => [c.id, c]));
 const pullCards = p => S.cards.filter(c => c.pull === p.id).sort((a, b) => a.i - b.i);
 const packOf = id => PACKS.find(p => p.id === id) || PACKS[0];
 const stats = () => {
-  const uniq = new Set(S.cards.map(c => c.mint || "d:" + c.symbol));
-  return { packs: S.packs.length, spent: S.spent, tokens: uniq.size, cards: S.cards.length, leg: S.cards.filter(c => c.rarity === "legendary").length, value: S.cards.reduce((s, c) => s + c.alloc, 0) };
+  const uniq = new Set(S.cards.map(c => c.mint || "d:" + c.symbol)), held = S.cards.filter(c => !c.sold);
+  return { packs: S.packs.length, spent: S.spent, tokens: uniq.size, cards: S.cards.length, leg: S.cards.filter(c => c.rarity === "legendary").length,
+    held: held.length, sold: S.cards.length - held.length, value: held.reduce((s, c) => s + c.alloc, 0), returned: S.sales.reduce((s, x) => s + x.proceeds, 0) };
 };
+// Demo sell value: allocation scaled by the change between the price saved at pull time and the latest price the app already holds.
+// With no price on either side the value stays at the allocation. The ratio is capped at 0 to 5x so a demo can't be inflated by a bad quote.
+function sellQuote() {
+  const rows = new Map(); let capped = false;
+  for (const c of S.cards) { if (c.sold) continue;
+    const cur = c.mint ? D.market.by.get(c.mint)?.priceUsd : null, ok = c.px > 0 && cur > 0 && isFinite(cur); let ratio = ok ? cur / c.px : 1;
+    if (ratio > 5) { ratio = 5; capped = true; }
+    const k = c.mint || "d:" + c.symbol, r = rows.get(k) || { key: k, name: c.name, symbol: c.symbol, mint: c.mint, n: 0, cost: 0, value: 0, priced: 0, ids: [] };
+    const v = Math.round(c.alloc * ratio); r.n++; r.cost += c.alloc; r.value += v; r.priced += ok ? 1 : 0; r.ids.push([c.id, v]); rows.set(k, r); }
+  const list = [...rows.values()].sort((a, b) => b.value - a.value);
+  return { list, positions: list.length, cards: list.reduce((s, r) => s + r.n, 0), cost: list.reduce((s, r) => s + r.cost, 0), total: list.reduce((s, r) => s + r.value, 0), capped, pricedAny: list.some(r => r.priced) };
+}
+function sellAll() {
+  const q = sellQuote(); if (!q.cards) return null; const ts = Date.now(), sid = "SL" + hex(10), byId = new Map(S.cards.map(c => [c.id, c]));
+  q.list.forEach(r => r.ids.forEach(([id, v]) => { const c = byId.get(id); if (c && !c.sold) c.sold = { ts, value: v, sale: sid }; }));
+  S.bal += q.total; S.sales.unshift({ id: sid, ts, positions: q.positions, cards: q.cards, cost: q.cost, proceeds: q.total, items: q.list.map(r => ({ symbol: r.symbol, name: r.name, mint: r.mint, n: r.n, cost: r.cost, value: r.value, priced: r.priced > 0 })) });
+  save(); return q;
+}
 const better = (a, b) => RI[b.rarity] - RI[a.rarity] || b.alloc - a.alloc || b.ts - a.ts;
 
 // ---------- sound (WebAudio synth, no assets) ----------
@@ -143,36 +162,62 @@ document.addEventListener("error", e => { const i = e.target; if (i && i.tagName
 
 function cardHTML(c) {
   const ri = RI[c.rarity], R = RARITY[ri], t = c.traits, fin = t.finish.toLowerCase().replace(/\s/g, "");
-  return `<div class="rc r-${c.rarity} f-${fin}" data-card="${esc(c.id)}" style="--rc:${R.c};--rc2:${R.c2}"><div class="rc-in">
+  return `<div class="rc r-${c.rarity} f-${fin}${c.sold ? " sold" : ""}" data-card="${esc(c.id)}" style="--rc:${R.c};--rc2:${R.c2}"><div class="rc-in">
     <div class="rc-top"><span class="rc-rar">${gem(ri)}${R.n}</span><span class="rc-amt" title="Simulated allocation">${sol(c.alloc)} SOL</span></div>
-    <div class="rc-art">${artBg(c)}<i class="rc-rays"></i><i class="rc-spark"></i>${logo(c)}</div>
-    <div class="rc-name">${esc(c.name)}</div><div class="rc-tick">$${esc(c.symbol)}</div>
+    <div class="rc-art">${artBg(c)}<i class="rc-rays"></i><i class="rc-tex"></i><i class="rc-spark"></i>${logo(c)}<i class="rc-vig"></i></div>
+    <div class="rc-id"><div class="rc-name">${esc(c.name)}</div><div class="rc-tick">$${esc(c.symbol)}</div></div>
     <div class="rc-traits"><span>${t.finish}</span><span>${t.edition}</span><span>${t.momentum}</span></div>
-    <div class="rc-foot"><span>${esc(c.id)}</span><span>Sim. value ${sol(c.alloc)}</span></div>
-    <i class="rc-foil"></i><i class="rc-shine"></i></div></div>`;
+    <div class="rc-foot"><span class="rc-serial">No. ${esc(c.id.slice(3))}</span><span>Sim. ${sol(c.alloc)}</span></div>
+    <i class="rc-foil"></i><i class="rc-shine"></i>${c.sold ? `<span class="rc-sold">Sold</span>` : ""}</div></div>`;
 }
 
 // ---------- pack artwork ----------
 function packArt(p) {
-  const W = 220, H = 320; let top = "", bot = "";
-  for (let x = 8; x <= 212; x += 6) { top += ` L${x},${((x - 8) / 6) % 2 ? 15 : 6}`; }
-  for (let x = 212; x >= 8; x -= 6) { bot += ` L${x},${H - (((212 - x) / 6) % 2 ? 15 : 6)}`; }
-  const body = `M8,12${top} L212,${H - 12}${bot} Z`, id = "pk" + (++uid);
-  let deco = "";
-  if (p.id === "seed") for (let i = 0; i < 12; i++) deco += `<path d="M0,0c9,-4 18,0 22,9c-9,4 -18,0 -22,-9z" transform="translate(${(i * 53) % 200 + 10},${(i * 37) % 210 + 50}) rotate(${i * 47}) scale(${.8 + (i % 3) * .3})" fill="#fff" fill-opacity=".1"/>`;
-  else if (p.id === "grove") for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) deco += `<path d="M${i * 40 + (r % 2) * 20},${70 + r * 52}l12,-26 12,26zM${i * 40 + (r % 2) * 20 + 2},${86 + r * 52}l10,-20 10,20z" fill="#fff" fill-opacity=".09"/>`;
-  else { for (let i = 1; i < 6; i++) deco += `<circle cx="110" cy="150" r="${i * 26}" fill="none" stroke="#fff" stroke-opacity="${.34 - i * .05}" stroke-width="1.5"/>`; for (let i = 0; i < 16; i++) { const t = i / 16 * TAU; deco += `<path d="M110,150L${(110 + Math.cos(t) * 200).toFixed(0)},${(150 + Math.sin(t) * 200).toFixed(0)}" stroke="#fff" stroke-opacity=".08" stroke-width="5"/>`; } for (let i = 0; i < 9; i++) deco += `<path d="M0,-7L2,-2 7,0 2,2 0,7-2,2-7,0-2,-2z" transform="translate(${(i * 71) % 190 + 15},${(i * 47) % 240 + 40}) scale(${.6 + (i % 3) * .4})" fill="#fff" fill-opacity=".7"/>`; }
-  const gems = RARITY.map((R, i) => `<circle cx="${70 + i * 20}" cy="254" r="5.5" fill="${R.c}" stroke="#0006" stroke-width="1"/>`).join("");
-  return `<svg class="pk-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="${p.a}"/><stop offset=".55" stop-color="${p.b}"/><stop offset="1" stop-color="#04100a"/></linearGradient><clipPath id="${id}c"><path d="${body}"/></clipPath></defs>
-  <path d="${body}" fill="url(#${id})" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><g clip-path="url(#${id}c)">${deco}
-  ${Array.from({ length: 34 }, (_, i) => `<path d="M${14 + i * 6},14v26M${14 + i * 6},${H - 40}v26" stroke="#000" stroke-opacity=".16" stroke-width="1.4"/>`).join("")}
-  <path class="pk-sheen" d="M-50,0L-10,0L70,320L30,320Z" fill="#fff" fill-opacity=".22"/></g>
-  <g transform="translate(110,138)"><circle r="46" fill="#04100a" fill-opacity=".55" stroke="${p.ink}" stroke-opacity=".7" stroke-width="2"/><g transform="translate(-26,-26) scale(1.6)" style="color:${p.ink}">${SPROUT}</g></g>
-  <text x="110" y="212" text-anchor="middle" font-family="Fraunces,Georgia,serif" font-weight="800" font-size="${p.name.length > 12 ? 19 : 24}" fill="${p.ink}">${esc(p.name.toUpperCase().replace(" PACK", ""))}</text>
-  <text x="110" y="232" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="600" font-size="12" fill="${p.ink}" fill-opacity=".85">SAPLING RIPS · ${p.cards} CARDS</text>${gems}
-  <rect x="78" y="268" width="64" height="22" rx="11" fill="#04100a" fill-opacity=".6"/><text x="110" y="283" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="700" font-size="12.5" fill="${p.ink}">${p.price} SOL</text></svg>`;
+  const W = 220, H = 320, id = "pk" + (++uid); let top = "", bot = "", crT = "", crB = "";
+  for (let x = 10; x <= 210; x += 5) top += ` L${x},${((x - 10) / 5) % 2 ? 15 : 6}`;
+  for (let x = 210; x >= 10; x -= 5) bot += ` L${x},${H - (((210 - x) / 5) % 2 ? 15 : 6)}`;
+  const body = `M10,12${top} Q219,${H / 2} 210,${H - 12}${bot} Q1,${H / 2} 10,12 Z`; // pillow silhouette: sides bow outwards
+  const M = { seed: { base: [p.a, "#1d7a4e", "#0b3a26"], tex: .5 }, grove: { base: ["#7ff3dc", "#1aa6a0", "#073c48"], tex: .1 }, orchard: { base: ["#fff0b0", "#e8b53c", "#7a4a08"], tex: .05 } }[p.id];
+  const fil = `<filter id="${id}n" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${p.id === "seed" ? .9 : .5}" numOctaves="2" seed="${p.id.length}"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0"/></filter>`;
+  let deco = "", mid = "";
+  if (p.id === "seed") { // matte recycled paper, stitched seams, leaf print, paper label
+    for (let i = 0; i < 14; i++) deco += `<path d="M0,0c9,-4 18,0 22,9c-9,4 -18,0 -22,-9z" transform="translate(${(i * 53) % 200 + 12},${(i * 37) % 220 + 44}) rotate(${i * 47}) scale(${.8 + (i % 3) * .3})" fill="#eaffd8" fill-opacity=".11"/>`;
+    deco += `<path d="M24,30V${H - 30}M${W - 24},30V${H - 30}" stroke="#eaffd8" stroke-opacity=".5" stroke-dasharray="5 4" stroke-width="1.6" fill="none"/>`;
+    mid = `<rect x="52" y="198" width="116" height="44" rx="5" fill="#f4ecd2" fill-opacity=".92"/><rect x="56" y="202" width="108" height="36" rx="3" fill="none" stroke="#2b5a3d" stroke-width="1" stroke-dasharray="3 2"/>`;
+  } else if (p.id === "grove") { // brushed metallic teal with a holographic stripe
+    for (let i = 0; i < 46; i++) deco += `<path d="M0,${i * 7}H${W}" stroke="#fff" stroke-opacity="${i % 3 ? .04 : .09}"/>`;
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) deco += `<path d="M${i * 40 + (r % 2) * 20},${74 + r * 50}l12,-26 12,26zM${i * 40 + (r % 2) * 20 + 2},${90 + r * 50}l10,-20 10,20z" fill="#fff" fill-opacity=".07"/>`;
+    deco += `<defs><linearGradient id="${id}h" x1="0" x2="1"><stop offset="0" stop-color="#ff7ad9"/><stop offset=".3" stop-color="#7affd8"/><stop offset=".6" stop-color="#7ab8ff"/><stop offset="1" stop-color="#ffe27a"/></linearGradient></defs><rect x="0" y="186" width="${W}" height="9" fill="url(#${id}h)" fill-opacity=".75"/><rect x="0" y="262" width="${W}" height="5" fill="url(#${id}h)" fill-opacity=".55"/>`;
+    mid = `<rect x="48" y="198" width="124" height="44" rx="10" fill="#031a22" fill-opacity=".72" stroke="#7ff3dc" stroke-opacity=".6"/>`;
+  } else { // gold foil: radial burst, embossed frame, jewels
+    for (let i = 0; i < 18; i++) { const t = i / 18 * TAU; deco += `<path d="M110,150L${(110 + Math.cos(t) * 220).toFixed(0)},${(150 + Math.sin(t) * 220).toFixed(0)}" stroke="#fff" stroke-opacity=".13" stroke-width="7"/>`; }
+    for (let i = 1; i < 5; i++) deco += `<circle cx="110" cy="150" r="${i * 30}" fill="none" stroke="#7a4a08" stroke-opacity=".35" stroke-width="1.4"/>`;
+    deco += `<rect x="22" y="30" width="${W - 44}" height="${H - 60}" rx="14" fill="none" stroke="#fff6c8" stroke-opacity=".75" stroke-width="2"/><rect x="28" y="36" width="${W - 56}" height="${H - 72}" rx="10" fill="none" stroke="#7a4a08" stroke-opacity=".6"/>`;
+    for (let i = 0; i < 10; i++) deco += `<path d="M0,-7L2,-2 7,0 2,2 0,7-2,2-7,0-2,-2z" transform="translate(${(i * 71) % 180 + 20},${(i * 47) % 230 + 42}) scale(${.6 + (i % 3) * .4})" fill="#fffbe0" fill-opacity=".85"/>`;
+    mid = `<rect x="46" y="198" width="128" height="46" rx="8" fill="#1a0f02" fill-opacity=".82" stroke="#fff0b0" stroke-width="1.5"/>`;
+  }
+  const dark = p.id === "orchard" ? "#2a1802" : p.ink, ink = p.id === "seed" ? "#173b28" : p.id === "orchard" ? "#fff0b0" : p.ink;
+  const gems = RARITY.map((R, i) => `<g transform="translate(${64 + i * 23},262)"><circle r="8" fill="#000" fill-opacity=".45"/><circle r="6" fill="${R.c}" stroke="#fff" stroke-opacity=".7"/><circle cx="-1.8" cy="-2" r="1.8" fill="#fff" fill-opacity=".8"/></g>`).join("");
+  return `<svg class="pk-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" aria-hidden="true"><defs>${fil}
+  <linearGradient id="${id}" x1="0" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="${M.base[0]}"/><stop offset=".5" stop-color="${M.base[1]}"/><stop offset="1" stop-color="${M.base[2]}"/></linearGradient>
+  <linearGradient id="${id}e" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".5"/><stop offset=".16" stop-color="#000" stop-opacity="0"/><stop offset=".84" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".55"/></linearGradient>
+  <linearGradient id="${id}s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".3" stop-color="#fff" stop-opacity=".08"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <clipPath id="${id}c"><path d="${body}"/></clipPath></defs>
+  <path d="${body}" fill="url(#${id})"/><g clip-path="url(#${id}c)">${deco}
+  <rect width="${W}" height="${H}" filter="url(#${id}n)" opacity="${M.tex}"/>
+  ${Array.from({ length: 40 }, (_, i) => `<path d="M${12 + i * 5},14v28M${12 + i * 5},${H - 42}v28" stroke="#000" stroke-opacity=".2" stroke-width="1.3"/>`).join("")}
+  <rect y="0" width="${W}" height="46" fill="#fff" fill-opacity=".14"/><rect y="${H - 46}" width="${W}" height="46" fill="#000" fill-opacity=".22"/>
+  <rect width="${W}" height="${H}" fill="url(#${id}e)"/><path d="M-10,-10H${W * .8}L${W * .2},${H + 10}H-10Z" fill="url(#${id}s)"/>
+  <path class="pk-sheen" d="M-50,0L-10,0L70,320L30,320Z" fill="#fff" fill-opacity=".24"/></g>
+  <path d="${body}" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.4"/>
+  <g transform="translate(110,128)"><circle r="45" fill="#04100a" fill-opacity=".6" stroke="${ink}" stroke-opacity=".85" stroke-width="2.4"/><circle r="39" fill="none" stroke="${ink}" stroke-opacity=".35"/><g transform="translate(-26,-26) scale(1.6)" style="color:${ink}">${SPROUT}</g></g>
+  <text x="110" y="184" text-anchor="middle" font-family="Fraunces,Georgia,serif" font-weight="800" font-size="${p.name.length > 12 ? 20 : 26}" fill="${ink}" stroke="#000" stroke-opacity=".35" stroke-width=".6">${esc(p.name.toUpperCase().replace(" PACK", ""))}</text>${mid}
+  <text x="110" y="217" text-anchor="middle" font-family="Fraunces,Georgia,serif" font-weight="800" font-size="19" fill="${p.id === "seed" ? "#173b28" : "#fff"}">SAPLING RIPS</text>
+  <text x="110" y="234" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="600" font-size="10.5" fill="${p.id === "seed" ? "#2b5a3d" : "#fff"}" fill-opacity=".9">${p.cards} CARDS · DEMO PACK</text>${gems}
+  <rect x="76" y="280" width="68" height="20" rx="10" fill="#04100a" fill-opacity=".7"/><text x="110" y="294" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="700" font-size="12" fill="#fff">${p.price} SOL</text></svg>`;
 }
-const packSplit = p => { const s = packArt(p); return `<div class="pk-split"><div class="pk-half pk-body">${s}</div><div class="pk-half pk-top">${s}</div></div>`; };
+const CRACKS = ["M110,54 L96,80 L118,104 L92,132 L112,160 L100,190", "M110,54 L128,76 L112,98 L140,122 L124,150", "M16,54 L52,60 L70,50 L108,58 L150,50 L204,56", "M96,80 L60,92 L44,120", "M140,122 L176,134 L190,162"];
+const packSplit = p => { const s = packArt(p); return `<div class="pk-split"><div class="pk-half pk-body">${s}</div><div class="pk-half pk-top">${s}</div><svg class="pk-cracks" viewBox="0 0 220 320" aria-hidden="true">${CRACKS.map((d, i) => `<path d="${d}" pathLength="1" style="--i:${i}"/>`).join("")}</svg></div>`; };
 
 // ---------- particles for the opening ----------
 function makeFx(cv) {
@@ -223,7 +268,7 @@ function openCard(id) {
     <div class="rp-m-card" style="--rc:${R.c}">${cardHTML(c)}</div>
     <div class="rp-m-info"><div><span class="rp-chip" style="--rc:${R.c}">${gem(RI[c.rarity])}${R.n}</span><h2>${esc(c.name)}</h2><p class="muted">$${esc(c.symbol)}${c.demo ? " · sample coin" : ""}</p></div>
     <dl class="rp-dl"><div><dt>Simulated allocation</dt><dd>${sol(c.alloc)} SOL</dd></div><div><dt>Simulated value</dt><dd>${sol(c.alloc)} SOL <small>at pull time, doesn't track the market</small></dd></div>
-    <div><dt>Pack</dt><dd>${esc(pk.name)}</dd></div><div><dt>Discovered</dt><dd>${dt(c.ts)}</dd></div><div><dt>Card ID</dt><dd><code>${esc(c.id)}</code></dd></div>
+    <div><dt>Status</dt><dd>${c.sold ? `Sold for ${sol(c.sold.value)} SOL <small>simulated, ${esc(dt(c.sold.ts))}</small>` : "Held"}</dd></div><div><dt>Pack</dt><dd>${esc(pk.name)}</dd></div><div><dt>Discovered</dt><dd>${dt(c.ts)}</dd></div><div><dt>Card ID</dt><dd><code>${esc(c.id)}</code></dd></div>
     <div><dt>Mint</dt><dd>${c.mint ? `<code>${esc(short(c.mint, 6, 6))}</code>` : "Sample coin, no mint"}</dd></div></dl>
     <div><h3>Collectible attributes</h3><div class="rp-tiles">${tile("Finish", t.finish)}${tile("Edition", t.edition)}${tile("Momentum", t.momentum)}${tile("Volume", t.volume)}${tile("Market class", t.cls)}${tile("Ecosystem", t.eco)}</div>
     <p class="hint">Randomly assigned for fun. They say nothing about this token's real price, volume, safety or future performance.</p></div>
@@ -235,6 +280,23 @@ function openCard(id) {
     if (e.target.closest("[data-m=share]")) openShare(c);
     if (e.target.closest("a[data-m=close]")) closeOverlay();
   });
+}
+const pctTxt = (v, c) => c > 0 ? `${v >= c ? "+" : ""}${((v / c - 1) * 100).toFixed(1)}%` : "";
+function openSell() {
+  const q = sellQuote(); if (!q.cards) return D.toast("There's nothing held to sell.", { ttl: 2000 });
+  const rows = q.list.map(r => `<li><span class="rp-s-t"><b>$${esc(r.symbol)}</b><small>${esc(r.name)}${r.n > 1 ? " · " + r.n + " cards" : ""}</small></span><span class="rp-s-a">${sol(r.cost)}<small>allocated</small></span><span class="rp-s-v"><b>${sol(r.value)}</b><small>${r.priced ? pctTxt(r.value, r.cost) + " vs pull price" : "at allocation"}</small></span></li>`).join("");
+  const m = openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:#d8a73f">Demo sale</span><h2>Sell all positions?</h2>
+    <p class="muted">${q.positions} token position${q.positions > 1 ? "s" : ""} (${q.cards} card${q.cards > 1 ? "s" : ""}). This is a simulation: no wallet, no swap, no real SOL.</p></div>
+    <ul class="rp-sell-list">${rows}</ul>
+    <div class="rp-sell-total"><span>Estimated total returned (simulated)</span><b>${sol(q.total)} SOL</b></div>
+    <p class="hint">Estimates scale each allocation by the change between the price saved when you pulled the card and the latest price this app has, when both exist; otherwise the allocation is used as is. They aren't quotes, not a promise of any return, and the real market may differ.${q.capped ? " Changes above 5x are capped in the demo." : ""} Sold cards stay in your collection marked Sold.</p>
+    <div class="rp-row"><button class="btn" data-m="close">Cancel</button><button class="btn primary" data-m="sellok">Confirm demo sale</button></div>`, "sell");
+  let done = false;
+  m.el.addEventListener("click", e => { if (!e.target.closest("[data-m=sellok]") || done) return; done = true; closeModal(m); const r = sellAll(); if (r) { D.toast(`Sold ${r.positions} position${r.positions > 1 ? "s" : ""} for ${sol(r.total)} demo SOL (simulated)`, { type: "success", ttl: 5000 }); changed(); } });
+}
+function openSaleDetail(x) {
+  const rows = x.items.map(r => `<li><span class="rp-s-t"><b>$${esc(r.symbol)}</b><small>${esc(r.name)}${r.n > 1 ? " · " + r.n + " cards" : ""}</small></span><span class="rp-s-a">${sol(r.cost)}<small>allocated</small></span><span class="rp-s-v"><b>${sol(r.value)}</b><small>${r.priced ? pctTxt(r.value, r.cost) : "at allocation"}</small></span></li>`).join("");
+  openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:#d8a73f">Demo sale</span><h2>Sale on ${esc(dt(x.ts))}</h2><p class="muted">${x.positions} positions, ${x.cards} cards. Simulated.</p></div><ul class="rp-sell-list">${rows}</ul><div class="rp-sell-total"><span>Returned (simulated)</span><b>${sol(x.proceeds)} SOL</b></div>`, "sell");
 }
 const shareText = c => `I just pulled a ${RARITY[RI[c.rarity]].n.toUpperCase()} $${c.symbol} card from Sapling Rips! Card ${c.id}. (Demo game: simulated SOL, nothing was bought.)`;
 const loadImg = (src, cors) => new Promise(res => { const i = new Image(); if (cors) i.crossOrigin = "anonymous"; const t = setTimeout(() => res(null), 5000); i.onload = () => { clearTimeout(t); res(i); }; i.onerror = () => { clearTimeout(t); res(null); }; i.referrerPolicy = "no-referrer"; i.src = src; });
@@ -300,7 +362,7 @@ function openPull(pull, mode) {
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", fresh ? "Opening " + pack.name : "Pack results"); el.style.setProperty("--pa", pack.a); el.style.setProperty("--pb", pack.b);
   el.innerHTML = `<canvas class="rp-fx" aria-hidden="true"></canvas><div class="rp-flash" aria-hidden="true"></div>
     <div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
-    <div class="rp-arena"><div class="rp-packwrap">${fresh ? packSplit(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
+    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-packwrap">${fresh ? packSplit(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${i};--i:${i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
     <p class="rp-hint" aria-live="polite"></p><div class="rp-tray"></div><div class="rp-sum" hidden></div>`;
   document.body.append(el); document.body.classList.add("rp-lock");
   const fx = makeFx($(".rp-fx", el)), ctl = ov = { el, fx, dead: false, phase: el.dataset.phase, idx: 0, flipped: false, pull, pack, cards, next, skip, closeNow: closeOverlay };
@@ -310,9 +372,15 @@ function openPull(pull, mode) {
   const shake = ms => { if (reduced()) return; el.classList.add("shake"); setTimeout(() => el.classList.remove("shake"), ms); };
   const center = node => { const r = node.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
 
+  function bolts(x, y, col, n) {
+    const sv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); sv.setAttribute("class", "rp-bolts"); sv.setAttribute("viewBox", `0 0 ${innerWidth} ${innerHeight}`); sv.style.setProperty("--rc", col); let h = "";
+    for (let b = 0; b < n; b++) { let px = x + (rnd() - .5) * innerWidth * .7, py = 0, d = `M${px.toFixed(0)},0`; const steps = 7; for (let k = 1; k <= steps; k++) { px += (x - px) / (steps - k + 1) + (rnd() - .5) * 60; py = y * k / steps; d += ` L${px.toFixed(0)},${py.toFixed(0)}`; } h += `<path d="${d}"/>`; }
+    sv.innerHTML = h; el.append(sv); setTimeout(() => sv.remove(), 520);
+  }
   function celebrate(c, node) {
     if (ctl.dead) return; const ri = RI[c.rarity], R = RARITY[ri], [x, y] = center(node); Snd.reveal(ri); el.dataset.hit = ri;
     fx.burst(x, y, R.c, [14, 28, 50, 90, 130][ri], { sp: [4, 5, 6.5, 8, 10][ri] });
+    if (ri === 3 || ri === 4) bolts(x, y, R.c, ri === 4 ? 7 : 4);
     if (ri >= 2) { const ring = document.createElement("i"); ring.className = "rp-ring"; ring.style.cssText = `left:${x}px;top:${y}px;--rc:${R.c}`; el.append(ring); setTimeout(() => ring.remove(), 1100); flash(R.c, [0, 0, .28, .5, .9][ri]); }
     if (ri >= 3) shake(ri === 4 ? 650 : 350);
     if (ri === 4) { fx.confetti(["#ffd466", "#fff4c4", "#ffb020", "#3bb97a", "#ffffff"]); $(".rp-arena", el).classList.add("legend"); }
@@ -332,7 +400,7 @@ function openPull(pull, mode) {
     const sm = $(".rp-sum", el); sm.hidden = false; $("[data-o=skip]", el).hidden = true; $("[data-o=close]", el).hidden = false;
     sm.innerHTML = `<div class="rp-sum-in"><h2>${fresh ? esc(pack.name) + " opened" : "Pull from " + esc(dt(pull.ts))}</h2>
       <p class="muted">${cards.length} cards · best pull <b style="color:${RARITY[RI[pull.best]].c}">${RARITY[RI[pull.best]].n}</b> · ${sol(tot)} SOL simulated allocation · demo only</p>
-      <div class="rp-sum-grid">${cards.slice().reverse().map((c, i) => `<button class="rp-cell" data-open="${esc(c.id)}" style="--i:${i}" aria-label="${esc(c.name)}, ${RARITY[RI[c.rarity]].n}">${cardHTML(c)}</button>`).join("")}</div>
+      <div class="rp-sum-grid">${cards.slice().reverse().map((c, i) => `<button class="rp-cell${i === 0 ? " best" : ""}" data-open="${esc(c.id)}" style="--i:${i}" aria-label="${esc(c.name)}, ${RARITY[RI[c.rarity]].n}">${cardHTML(c)}</button>`).join("")}</div>
       <div class="rp-row"><button class="btn primary" data-o="again" ${S.bal >= price ? "" : "disabled"}>Open another · ${pack.price} SOL</button><a class="btn" href="#/rips/collection" data-o="close">My collection</a>${best ? `<button class="btn" data-o="share">Share best pull</button>` : ""}<button class="btn" data-o="close">Done</button></div></div>`;
     $("[data-o=close]:not([hidden])", el)?.focus?.({ preventScroll: true });
     if (ctl.skipped && RI[pull.best] >= 2) fx.burst(innerWidth / 2, innerHeight * .35, RARITY[RI[pull.best]].c, 60, { sp: 7 });
@@ -383,7 +451,7 @@ const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empt
 
 V.rips = (root, r) => {
   const tab = ["collection", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
-  let sel = PACKS[0], F = { rar: "all", q: "", sort: "new", group: true }, prevT = 0;
+  let sel = PACKS[0], F = { rar: "all", q: "", sort: "new", group: true, st: "all" }, prevT = 0;
   root.innerHTML = `<div class="rp-demo-bar" role="note"><b>Demo mode</b><span>Simulated SOL only. No wallet, no real purchases, no transactions.</span></div>
     <header class="rp-head"><div><h1>SAPLING RIPS</h1><p>Rip packs. Discover tokens. Build your collection.</p></div><div id="rp-wal"></div></header>
     <nav class="rp-tabs" aria-label="Sapling Rips sections">${TABS.map(([k, l, h]) => `<a href="${h}" ${k === tab ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav><div id="rp-body"></div>
@@ -406,7 +474,7 @@ V.rips = (root, r) => {
         <p class="hint">${pl.live >= 16 ? `Tokens are drawn at random from ${pl.live} coins on Sapling's list.` : "Live coin data isn't available, so sample coins are mixed in."} Nothing is bought on-chain.</p></div></section>
     <div class="rp-packs" role="radiogroup" aria-label="Choose a pack">${PACKS.map(x => `<button class="rp-pk" role="radio" aria-checked="${x.id === p.id}" data-pack="${x.id}" style="--pa:${x.a};--pb:${x.b}"><span class="rp-pk-art">${packArt(x)}</span><span><b>${esc(x.name)}</b><small>${x.price} SOL · ${x.cards} cards</small></span></button>`).join("")}</div>`;
   }
-  const filtered = () => { const q = F.q.trim().toLowerCase(); return S.cards.filter(c => (F.rar === "all" || c.rarity === F.rar) && (!q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))); };
+  const filtered = () => { const q = F.q.trim().toLowerCase(); return S.cards.filter(c => (F.rar === "all" || c.rarity === F.rar) && (F.st === "all" || (F.st === "sold") === !!c.sold) && (!q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))); };
   function groupList(list) {
     const m = new Map(); list.forEach(c => { const k = F.group ? (c.mint || "d:" + c.symbol) : c.id; (m.get(k) || m.set(k, []).get(k)).push(c); });
     const g = [...m.values()].map(a => (a.sort(better), { top: a[0], n: a.length, ts: Math.max(...a.map(x => x.ts)) }));
@@ -415,23 +483,26 @@ V.rips = (root, r) => {
   }
   function collectionView() {
     if (!S.cards.length) { body.innerHTML = empty("Your collection is empty", "Rip a pack and every token you discover lands here, with its own card.", `<a class="btn primary" href="#/rips">Open a pack</a>`); return; }
-    const s = stats(), top = S.cards.slice().sort((a, b) => b.alloc - a.alloc || better(a, b))[0];
-    const cnt = k => S.cards.filter(c => c.rarity === k).length, leg = S.cards.filter(c => c.rarity === "legendary").sort(better);
-    body.innerHTML = `${statStrip([["Cards", s.cards, s.tokens + " different tokens"], ["Collection value", sol(s.value) + " SOL", "simulated, at pull time"], ["Most valuable card", `<button class="rp-link" data-open="${esc(top.id)}">$${esc(top.symbol)}</button>`, sol(top.alloc) + " SOL"], ["Legendary cards", s.leg, ""]])}
+    const s = stats(), top = S.cards.slice().sort((a, b) => b.alloc - a.alloc || better(a, b))[0], q = sellQuote();
+    const cnt = k => S.cards.filter(c => c.rarity === k).length, leg = S.cards.filter(c => c.rarity === "legendary" && !c.sold).sort(better);
+    body.innerHTML = `<section class="rp-sellbar"><div><b>${q.positions ? `${q.positions} token position${q.positions > 1 ? "s" : ""} held` : "Nothing held right now"}</b><small>${q.positions ? `${q.cards} card${q.cards > 1 ? "s" : ""} · est. ${sol(q.total)} SOL if sold (simulated)` : "Every card is sold. Rip more packs to rebuild."}</small></div>
+      <button class="btn primary rp-sell" data-r="sell" ${q.cards ? "" : "disabled"}>Sell all</button></section>
+    ${statStrip([["Cards", s.cards, `${s.held} held · ${s.sold} sold`], ["Held value", sol(s.value) + " SOL", "simulated, at pull time"], ["Returned from sales", sol(s.returned) + " SOL", s.sold ? "simulated" : "none yet"], ["Most valuable card", `<button class="rp-link" data-open="${esc(top.id)}">$${esc(top.symbol)}</button>`, sol(top.alloc) + " SOL"]])}
     ${leg.length ? `<section class="rp-vault"><h2>Legendary vault</h2><div class="rp-vault-row">${leg.map(c => `<button class="rp-cell" data-open="${esc(c.id)}" aria-label="${esc(c.name)}, Legendary">${cardHTML(c)}</button>`).join("")}</div></section>` : ""}
     <div class="rp-bar"><div class="chips" role="group" aria-label="Filter by rarity"><button data-rar="all" aria-pressed="${F.rar === "all"}">All (${s.cards})</button>${RARITY.map(R => `<button data-rar="${R.k}" aria-pressed="${F.rar === R.k}" style="--cc:${R.c}"><span class="dot"></span>${R.n} (${cnt(R.k)})</button>`).join("")}</div>
-      <div class="rp-tools"><input id="rp-q" type="search" placeholder="Search name or ticker" aria-label="Search your collection" value="${esc(F.q)}" autocomplete="off"><select id="rp-sort" aria-label="Sort cards"><option value="new">Newest</option><option value="rarity">Rarity</option><option value="alloc">Allocation</option></select>
+      <div class="rp-tools"><input id="rp-q" type="search" placeholder="Search name or ticker" aria-label="Search your collection" value="${esc(F.q)}" autocomplete="off"><select id="rp-st" aria-label="Filter by status"><option value="all">Held and sold</option><option value="held">Held</option><option value="sold">Sold</option></select><select id="rp-sort" aria-label="Sort cards"><option value="new">Newest</option><option value="rarity">Rarity</option><option value="alloc">Allocation</option></select>
       <label class="chk"><input type="checkbox" id="rp-grp" ${F.group ? "checked" : ""}> Group duplicates</label></div></div><div id="rp-grid"></div>`;
-    $("#rp-sort", root).value = F.sort; paintGrid();
+    $("#rp-sort", root).value = F.sort; $("#rp-st", root).value = F.st; paintGrid();
   }
   function paintGrid() {
     const g = $("#rp-grid", root); if (!g) return; const gl = groupList(filtered());
     g.innerHTML = gl.length ? `<div class="rp-grid">${gl.map(x => `<button class="rp-cell" data-open="${esc(x.top.id)}" aria-label="${esc(x.top.name)}, ${RARITY[RI[x.top.rarity]].n}${x.n > 1 ? ", " + x.n + " copies" : ""}">${cardHTML(x.top)}${x.n > 1 ? `<span class="rp-dup">×${x.n}</span>` : ""}</button>`).join("")}</div>` : `<div class="empty"><b>No cards match</b><p>Try another rarity or search.</p><button class="btn" data-r="clear">Clear filters</button></div>`;
   }
   function historyView() {
-    if (!S.packs.length) { body.innerHTML = empty("No packs opened yet", "Every pack you rip is logged here so you can look back at the pull.", `<a class="btn primary" href="#/rips">Open a pack</a>`); return; }
+    if (!S.packs.length && !S.sales.length) { body.innerHTML = empty("No activity yet", "Every pack you rip and every sale you make is logged here.", `<a class="btn primary" href="#/rips">Open a pack</a>`); return; }
     const s = stats();
-    body.innerHTML = `${statStrip([["Packs opened", s.packs, ""], ["Demo SOL spent", sol(s.spent), "simulated"], ["Cards discovered", s.cards, ""]])}<ul class="rp-hist">${S.packs.map(h => { const pk = packOf(h.packId), R = RARITY[RI[h.best]] || RARITY[0];
+    const sales = S.sales.length ? `<h2 class="rp-h2">Sales (simulated)</h2><ul class="rp-hist rp-sales">${S.sales.map(x => `<li><span class="rp-h-pk">Sold all</span><span class="rp-h-meta"><b>${x.positions}</b><small>positions</small></span><span class="rp-h-meta"><b>${x.cards}</b><small>cards</small></span><span class="rp-h-meta"><b>${sol(x.cost)} SOL</b><small>allocated</small></span><span class="rp-h-meta"><b class="up">${sol(x.proceeds)} SOL</b><small>returned (sim.)</small></span><span class="rp-h-meta"><b>${esc(dt(x.ts))}</b><small>sold</small></span><button class="btn sm" data-sale="${esc(x.id)}">Details</button></li>`).join("")}</ul>` : "";
+    body.innerHTML = `${statStrip([["Packs opened", s.packs, ""], ["Demo SOL spent", sol(s.spent), "simulated"], ["Returned from sales", sol(s.returned), s.sold + " cards sold"], ["Cards discovered", s.cards, ""]])}${sales}${S.packs.length ? `<h2 class="rp-h2">Packs</h2>` : ""}<ul class="rp-hist">${S.packs.map(h => { const pk = packOf(h.packId), R = RARITY[RI[h.best]] || RARITY[0];
       return `<li style="--pa:${pk.a};--pb:${pk.b};--rc:${R.c}"><span class="rp-h-pk">${esc(pk.name)}</span><span class="rp-h-meta"><b>${sol(h.price)} SOL</b><small>cost</small></span><span class="rp-h-meta"><b>${h.ids.length}</b><small>cards</small></span>
       <span class="rp-h-meta"><b class="rp-h-best">${gem(RI[h.best] ?? 0)}${R.n}</b><small>best pull</small></span><span class="rp-h-meta"><b>${sol(h.total)} SOL</b><small>allocated</small></span><span class="rp-h-meta"><b>${esc(dt(h.ts))}</b><small>opened</small></span>
       <button class="btn sm" data-hist="${esc(h.id)}">View pull</button></li>`; }).join("")}</ul>`;
@@ -446,8 +517,10 @@ V.rips = (root, r) => {
     if (r === "top") { S.bal += START; save(); D.toast("Added 1 demo SOL", { ttl: 1500 }); return changed(); }
     if (r === "mute") { S.muted = !S.muted; save(); return changed(); }
     if (r === "prev") { prevT = 1; const h = $("#rp-hero", root); h?.classList.remove("prev"); void h?.offsetWidth; h?.classList.add("prev"); setTimeout(() => { prevT = 0; h?.classList.remove("prev"); }, 2200); return; }
-    if (r === "clear") { F = { ...F, rar: "all", q: "" }; return collectionView(); }
+    if (r === "clear") { F = { ...F, rar: "all", q: "", st: "all" }; return collectionView(); }
     if (r === "reset") return confirmBox("Reset the demo?", "This clears your whole collection and pack history and puts your demo balance back to 1 SOL. It only affects this browser.", "Reset demo").then(ok => { if (!ok) return; S = def(); save(); closeOverlay(); D.toast("Demo reset", { ttl: 1800 }); changed(); });
+    if (r === "sell") return openSell();
+    const sl = t.closest("[data-sale]"); if (sl) { const x = S.sales.find(y => y.id === sl.dataset.sale); if (x) openSaleDetail(x); return; }
     const pk = t.closest("[data-pack]"); if (pk) { sel = packOf(pk.dataset.pack); return packsView(); }
     const rr = t.closest("[data-rar]"); if (rr) { F.rar = rr.dataset.rar; return collectionView(); }
     const op = t.closest("[data-open]"); if (op) return openCard(op.dataset.open);
@@ -455,7 +528,7 @@ V.rips = (root, r) => {
   };
   root.addEventListener("click", onClick);
   root.addEventListener("input", e => { if (e.target.id === "rp-q") { F.q = e.target.value; paintGrid(); } });
-  root.addEventListener("change", e => { if (e.target.id === "rp-sort") { F.sort = e.target.value; paintGrid(); } if (e.target.id === "rp-grp") { F.group = e.target.checked; paintGrid(); } });
+  root.addEventListener("change", e => { if (e.target.id === "rp-st") { F.st = e.target.value; paintGrid(); } if (e.target.id === "rp-sort") { F.sort = e.target.value; paintGrid(); } if (e.target.id === "rp-grp") { F.group = e.target.checked; paintGrid(); } });
   return () => { subs.delete(refresh); closeOverlay(); closeModals(); };
 };
 })();
