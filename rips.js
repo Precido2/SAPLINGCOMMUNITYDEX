@@ -31,9 +31,9 @@ const RARITY = [
 const RI = Object.fromEntries(RARITY.map((r, i) => [r.k, i]));
 // Odds are per card and each row sums to 100. Prices are simulated.
 const PACKS = [
-  { id: "seed", name: "Seed Pack", price: 0.02, cards: 4, a: "#3bd98a", b: "#0d4a31", ink: "#eafff3", burst: 1.7, desc: "Entry-level pack. Mostly common and uncommon finds, with a small shot at something shiny.", odds: { common: 60, uncommon: 28, rare: 9, epic: 2.4, legendary: 0.6 } },
-  { id: "grove", name: "Grove Pack", price: 0.05, cards: 5, a: "#4a9dff", b: "#0b2a6b", ink: "#e6f2ff", burst: 1.5, desc: "Mid-tier pack with a real chance at rare and epic cards.", odds: { common: 36, uncommon: 32, rare: 21, epic: 9, legendary: 2 } },
-  { id: "orchard", name: "Golden Orchard Pack", price: 0.1, cards: 6, a: "#ffd466", b: "#7a4a08", ink: "#fff8e1", burst: 1.15, desc: "Premium pack. Six cards, epic and legendary odds boosted, gold foil packaging.", odds: { common: 14, uncommon: 28, rare: 30, epic: 20, legendary: 8 } }
+  { id: "seed", name: "Seed Pack", price: 0.02, cards: 4, a: "#3bd98a", b: "#0d4a31", ink: "#eafff3", burst: 1.7, desc: "Entry-level pack. Mostly common and uncommon finds, with a small shot at something shiny.", odds: { common: 70, uncommon: 23, rare: 5.5, epic: 1.3, legendary: 0.2 } },
+  { id: "grove", name: "Grove Pack", price: 0.05, cards: 5, a: "#4a9dff", b: "#0b2a6b", ink: "#e6f2ff", burst: 1.5, desc: "Mid-tier pack with a real chance at rare and epic cards.", odds: { common: 48, uncommon: 32, rare: 15, epic: 4.2, legendary: 0.8 } },
+  { id: "orchard", name: "Golden Orchard Pack", price: 0.1, cards: 6, a: "#ffd466", b: "#7a4a08", ink: "#fff8e1", burst: 1.15, desc: "Premium pack. Six cards with the best odds of the three, in gold foil packaging.", odds: { common: 24, uncommon: 34, rare: 27, epic: 12.5, legendary: 2.5 } }
 ];
 PACKS.forEach(p => { p.img = AS + "packs/" + p.id + ".webp"; p.charge = AS + "video/charge-" + p.id + ".mp4"; p.open = AS + "video/open-" + p.id + ".mp4"; });
 const FINISH = { common: [["Classic", 1]], uncommon: [["Classic", 70], ["Holographic", 30]], rare: [["Holographic", 80], ["Classic", 20]], epic: [["Holographic", 70], ["Gold Foil", 30]], legendary: [["Gold Foil", 1]] };
@@ -49,6 +49,8 @@ function load() {
     packs: Array.isArray(s.packs) ? s.packs.filter(p => p && typeof p.id === "string" && Array.isArray(p.ids)) : [], cards: Array.isArray(s.cards) ? s.cards.filter(isCard) : [], sales: Array.isArray(s.sales) ? s.sales.filter(x => x && typeof x.id === "string" && Number.isFinite(x.proceeds)) : [], muted: !!s.muted };
 }
 let S = load();
+const setMuted = v => { S.muted = !!v; save(); if (D.sfx) D.sfx.enabled = !S.muted; };
+if (D.sfx && S.muted) D.sfx.enabled = false;
 const save = () => D.store.set(KEY, S);
 const subs = new Set(); const changed = () => subs.forEach(f => { try { f(); } catch (e) { console.error(e); } });
 
@@ -120,7 +122,11 @@ const Snd = (() => {
     unlock: ac,
     whoosh: () => noise(.5, { type: "bandpass", f: 300, to: 2400, v: .14 }),
     charge: () => { tone(90, 1, { to: 380, type: "sawtooth", v: .05, a: .4 }); noise(1, { type: "lowpass", f: 200, to: 900, v: .08 }); },
-    rip: () => { noise(.4, { f: 1500, to: 5000, v: .28 }); tone(160, .3, { to: 60, type: "square", v: .08 }); },
+    rip: () => { for (let i = 0; i < 14; i++) noise(.03 + Math.random() * .03, { at: i * .035 + Math.random() * .02, f: 2500 + Math.random() * 5000, v: .1 + Math.random() * .16 }); noise(.55, { type: "bandpass", f: 1200, to: 7000, v: .16 }); tone(140, .35, { to: 50, type: "sawtooth", v: .06 }); },
+    burst: () => { const c = ac(); if (!c) return; tone(90, .9, { to: 28, v: .38, a: .005 }); tone(180, .5, { to: 60, type: "triangle", v: .16 }); noise(.7, { type: "bandpass", f: 500, to: 9000, v: .3 }); noise(.25, { f: 6000, v: .22 });
+      [0, 2, 4, 5, 7, 9, 11].forEach((k, i) => tone(523.25 * Math.pow(2, k / 12 + (i > 3 ? 1 : 0)), .55, { at: .08 + i * .055, type: "triangle", v: .07 })); tone(2093, .9, { at: .45, v: .05 });
+      try { const n = Math.floor(c.sampleRate * 1.1), b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0); for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.5);
+        const cv = c.createConvolver(), g = c.createGain(); cv.buffer = b; g.gain.value = .35; const o = c.createOscillator(), og = c.createGain(); o.type = "sine"; o.frequency.value = 880; og.gain.setValueAtTime(.0001, c.currentTime); og.gain.exponentialRampToValueAtTime(.12, c.currentTime + .01); og.gain.exponentialRampToValueAtTime(.0001, c.currentTime + .4); o.connect(og); og.connect(cv).connect(g).connect(c.destination); og.connect(c.destination); o.start(); o.stop(c.currentTime + .45); } catch {} },
     flip: () => tone(900, .06, { type: "triangle", v: .06 }),
     reveal(ri) {
       if (ri === 0) return tone(N[0], .25, { v: .08 });
@@ -376,7 +382,7 @@ function openPull(pull, mode) {
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", fresh ? "Opening " + pack.name : "Pack results"); el.style.setProperty("--pa", pack.a); el.style.setProperty("--pb", pack.b);
   el.innerHTML = `<canvas class="rp-fx" aria-hidden="true"></canvas><div class="rp-flash" aria-hidden="true"></div>
     <i class="rp-dust" aria-hidden="true"></i><div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
-    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${i};--i:${i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
+    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div></div>`).join("") : ""}</div></div>
     <p class="rp-hint" aria-live="polite"></p><div class="rp-tray"></div><div class="rp-sum" hidden></div>`;
   document.body.append(el); document.body.classList.add("rp-lock");
   const fx = makeFx($(".rp-fx", el)), ctl = ov = { el, fx, dead: false, phase: el.dataset.phase, idx: 0, flipped: false, pull, pack, cards, next, skip, closeNow: closeOverlay };
@@ -406,7 +412,7 @@ function openPull(pull, mode) {
     if (!ctl.flipped) { ctl.flipped = true; node.classList.add("on"); Snd.flip(); setTimeout(() => celebrate(c, node), reduced() ? 0 : 340 * T); hint(ctl.idx < n - 1 ? "Tap for the next card" : "Tap to see your full pull"); return; }
     ctl.flipped = false; delete el.dataset.hit; $(".rp-arena", el).classList.remove("legend"); node.classList.add("gone");
     $(".rp-tray", el).insertAdjacentHTML("beforeend", `<span class="rp-mini" style="--rc:${RARITY[RI[c.rarity]].c}">${cardHTML(c)}</span>`);
-    ctl.idx++; $$(".rp-c", el).forEach(x => { x.style.setProperty("--d", +x.dataset.i - ctl.idx); x.classList.toggle("top", +x.dataset.i === ctl.idx); });
+    ctl.idx++; $$(".rp-c", el).forEach(x => { x.style.setProperty("--d", Math.max(-1, Math.min(3, +x.dataset.i - ctl.idx))); x.style.zIndex = String(40 - Math.max(0, +x.dataset.i - ctl.idx)); x.classList.toggle("top", +x.dataset.i === ctl.idx); });
     if (ctl.idx >= n) { hint(""); setTimeout(summary, 380 * T); } else hint(`Tap the card to reveal (${ctl.idx + 1} of ${n})`);
   }
   function summary() {
@@ -423,7 +429,7 @@ function openPull(pull, mode) {
   function skip() { if (ctl.dead || ctl.phase === "summary") return; ctl.skipped = true; ctl.idx = n; summary(); }
   el.addEventListener("click", e => {
     const o = e.target.closest("[data-o]")?.dataset.o;
-    if (o === "mute") { S.muted = !S.muted; save(); e.target.closest("button").setAttribute("aria-pressed", String(!S.muted)); e.target.closest("button").textContent = S.muted ? "Sound off" : "Sound on"; changed(); return; }
+    if (o === "mute") { setMuted(!S.muted); e.target.closest("button").setAttribute("aria-pressed", String(!S.muted)); e.target.closest("button").textContent = S.muted ? "Sound off" : "Sound on"; changed(); return; }
     if (o === "skip") return skip();
     if (o === "close") return closeOverlay();
     if (o === "again") { const p = pack; closeOverlay(); return startRip(p); }
@@ -448,7 +454,7 @@ function openPull(pull, mode) {
     Snd.rip(); const [px, py] = center($(".rp-packwrap", el));
     if (useV) { try { vo.currentTime = 0; } catch {} vo.play().catch(() => {}); vo.classList.add("on"); if (!await step("tear", pack.burst * 1000)) return; }
     else { if (!await step("tear", 520 * T)) return; }
-    flash("#ffffff", .85); fx.burst(px, py, "#fff4c4", 60, { sp: 9 }); fx.burst(px, py, pack.a, 70, { sp: 7 });
+    Snd.burst(); flash("#ffffff", .85); fx.burst(px, py, "#fff4c4", 60, { sp: 9 }); fx.burst(px, py, pack.a, 70, { sp: 7 });
     phase("reveal"); hint(`Tap the card to reveal (1 of ${n})`); el.focus({ preventScroll: true });
   })();
 }
@@ -457,7 +463,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") { if (top) { closeModal(top); e.preventDefault(); } else if (ov) { e.preventDefault(); ov.phase === "summary" ? closeOverlay() : ov.skip(); } return; }
   if (ov && !top) {
     if ((e.key === " " || e.key === "Enter") && !e.target.closest?.("button,a")) { e.preventDefault(); ov.phase === "reveal" ? ov.next() : ov.phase !== "summary" ? ov.skip() : 0; }
-    if (e.key.toLowerCase() === "m") { S.muted = !S.muted; save(); const b = $("[data-o=mute]", ov.el); if (b) { b.setAttribute("aria-pressed", String(!S.muted)); b.textContent = S.muted ? "Sound off" : "Sound on"; } changed(); }
+    if (e.key.toLowerCase() === "m") { setMuted(!S.muted); const b = $("[data-o=mute]", ov.el); if (b) { b.setAttribute("aria-pressed", String(!S.muted)); b.textContent = S.muted ? "Sound off" : "Sound on"; } changed(); }
   }
 });
 // Holographic tilt follows the pointer. Registered once; it only sets CSS variables.
@@ -539,7 +545,7 @@ V.rips = (root, r) => {
     const t = e.target, r = t.closest("[data-r]")?.dataset.r;
     if (r === "rip") return startRip(sel);
     if (r === "top") { S.bal += START; save(); D.toast("Added 1 demo SOL", { ttl: 1500 }); return changed(); }
-    if (r === "mute") { S.muted = !S.muted; save(); return changed(); }
+    if (r === "mute") { setMuted(!S.muted); return changed(); }
     if (r === "prev") { const h = $("#rp-hero", root), v = $(".rp-hv", root); if (!h || !v || h.classList.contains("playing")) return; if (!v.src) v.src = v.dataset.src; h.classList.add("playing"); v.classList.add("on");
       const stop = () => { h.classList.remove("playing"); v.classList.remove("on"); v.pause(); }; v.onended = stop; setTimeout(stop, 4200); try { v.currentTime = 0; } catch {} v.muted = true; v.play().catch(stop); return; }
     if (r === "clear") { F = { ...F, rar: "all", q: "", st: "all" }; return collectionView(); }

@@ -100,12 +100,14 @@ V.settings = root => {
     <div class="rowb"><span>Watchlist (${D.watch.list().length})</span><button class="btn sm" data-c="watch">Clear</button></div><div class="rowb"><span>Alerts (${D.alerts.list().length})</span><button class="btn sm" data-c="alerts">Clear</button></div>
     <div class="rowb"><span>Recent searches and viewed coins</span><button class="btn sm" data-c="recent">Clear</button></div><div class="rowb"><span>Swap log from this app</span><button class="btn sm" data-c="txlog">Clear</button></div>
     <div class="rowb"><span>Browser notifications for alerts</span><button class="btn sm" data-c="notify">${"Notification" in window ? esc(Notification.permission === "granted" ? "Enabled" : "Enable") : "Unsupported"}</button></div>
+    <div class="rowb"><span>Button click sounds</span><button class="btn sm" data-c="sfx">${D.sfx?.enabled ? "On" : "Off"}</button></div>
     <div class="rowb"><span>Everything above and these settings</span><button class="btn sm danger" data-c="all">Reset all</button></div></div></section></div>`;
   const save = () => { const cap = Number($("#s-cap", root).value); D.settings.set({ slip: Number($("#s-slip", root).value), prio: $("#s-prio", root).value, prioCap: cap > 0 && cap <= 0.1 ? cap : 0.005, direct: $("#s-direct", root).checked, simulate: $("#s-sim", root).checked }); D.toast("Saved", { ttl: 1200 }); };
   ["#s-slip", "#s-prio", "#s-cap", "#s-direct", "#s-sim"].forEach(i => $(i, root).addEventListener("change", save));
   root.addEventListener("click", async e => {
     const b = e.target.closest("[data-c]"); if (!b) return; const k = b.dataset.c;
     if (k === "notify") { try { const p = await Notification.requestPermission(); b.textContent = p === "granted" ? "Enabled" : "Enable"; } catch {} return; }
+    if (k === "sfx") { D.sfx.enabled = !D.sfx.enabled; b.textContent = D.sfx.enabled ? "On" : "Off"; return; }
     if (!confirm(k === "all" ? "Reset watchlist, alerts, history and settings?" : "Clear this data?")) return;
     if (k === "watch") D.store.del("watch"); else if (k === "alerts") D.store.del("alerts"); else if (k === "txlog") D.store.del("txlog"); else if (k === "recent") { D.store.del("recentViews"); D.store.del("recentSearches"); }
     else if (k === "all") ["watch", "alerts", "txlog", "recentViews", "recentSearches", "settings", "tf"].forEach(x => D.store.del(x));
