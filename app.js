@@ -6,6 +6,7 @@ const ico = p => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" st
 const NAV = [
   ["trade", "Trade", ico('<path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/>')],
   ["explore", "Explore", ico('<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>')],
+  ["rips", "Rips", ico('<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M5 8h14M12 11.5l1.1 2.3 2.5.3-1.8 1.7.5 2.4-2.3-1.2-2.3 1.2.5-2.4-1.8-1.7 2.5-.3z"/>')],
   ["markets", "Markets", ico('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>')],
   ["trending", "Trending", ico('<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .5 1.5 1.5 2 2 2 0-3-1-5 1-8z"/>')],
   ["new", "New listings", ico('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>')],
@@ -16,7 +17,7 @@ const NAV = [
   ["transactions", "Transactions", ico('<path d="M7 7h13M7 12h13M7 17h13M3 7h.01M3 12h.01M3 17h.01"/>')],
   ["settings", "Settings", ico('<path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>')]
 ];
-const LAZY = { portfolio: "account.js", watchlist: "account.js", transactions: "account.js", analytics: "extra.js", liquidity: "extra.js", compare: "extra.js", settings: "extra.js" };
+const LAZY = { rips: "rips.js", portfolio: "account.js", watchlist: "account.js", transactions: "account.js", analytics: "extra.js", liquidity: "extra.js", compare: "extra.js", settings: "extra.js" };
 const lazyP = {};
 D.lazy = f => lazyP[f] ||= new Promise((res, rej) => { const s = document.createElement("script"); s.src = f; s.onload = res; s.onerror = () => { delete lazyP[f]; rej(new Error("Couldn't load " + f)); }; document.head.append(s); });
 

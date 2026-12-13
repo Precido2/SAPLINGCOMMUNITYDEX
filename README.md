@@ -21,6 +21,7 @@ A static, no-build trading terminal for coins launched on [Sapling](https://sapl
 | `#/transactions` | On-chain wallet history with balance-change details, plus swaps submitted from this app |
 | `#/compare/<m1>,<m2>` | Side-by-side metrics and a rebased performance chart |
 | `#/settings` | Slippage and priority-fee defaults, local data controls |
+| `#/rips`, `#/rips/collection`, `#/rips/history` | Sapling Rips: a demo-only collectible pack-opening game (see below) |
 
 Old `#<mint>` deep links still open the token page.
 
@@ -91,3 +92,14 @@ The app calls `/api/rpc` (a Vercel serverless function in `api/rpc.js`) first an
 - Zcash (shielded) wallets. This is Solana-side trading only.
 
 Independent community project, not affiliated with Sapling Technologies, the Zcash Foundation or Electric Coin Co. Use at your own risk: these are small, volatile coins.
+
+## Sapling Rips (demo only)
+
+`rips.js` (lazy-loaded) and `rips.css` add a trading-card style pack-opening game. **Everything is simulated**: pretend SOL, pretend purchases, no wallet connection, no signatures, no swaps and no network calls. The module never imports or calls the wallet, Jupiter or RPC code; it only reads the coin list the app already loaded (names, tickers, mints, logos) and falls back to original sample coins when that list is small.
+
+- **Packs**: Seed (0.02), Grove (0.05) and Golden Orchard (0.1) demo SOL, with 4, 5 and 6 cards. Per-card rarity odds are defined in `PACKS` in `rips.js` and displayed before opening.
+- **Randomness**: weighted picks use `crypto.getRandomValues`. A pull is generated once, the demo balance is charged and the result is saved before the animation starts, so rerenders, reloads and repeated clicks can't change or duplicate it. Tokens are unique inside a pack, and the pack price is split across the cards by rarity weight so allocations always sum to exactly the price (accounting is done in integer micro-SOL).
+- **Cards**: five rarities (Common to Legendary) with distinct frames, finishes and artwork. Traits (momentum, volume, market class, ecosystem, finish, edition) are random collectible attributes, not market data. Logos come from Sapling's coin metadata; missing or broken logos fall back to a generated mascot.
+- **Pages**: Packs, My Collection (filter, search, sort, duplicate grouping, legendary vault, card details) and Pack history (reopen any past pull). Sharing draws a PNG in the browser; nothing is uploaded.
+- **Storage**: `localStorage` key `dex.rips`. "Reset demo" clears it and restores the 1 SOL starting balance.
+- **Sound**: synthesized with WebAudio (no audio files), with a mute toggle. Animations respect `prefers-reduced-motion`.
