@@ -20,6 +20,29 @@ const sample = (l, n) => { const a = l.slice(); for (let i = a.length - 1; i > 0
 const sol = u => String(Number((u / 1e6) >= 1 ? (u / 1e6).toFixed(3) : (u / 1e6).toFixed(4)));
 const rgba = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; };
 
+// ---------- $RIPS economy (simulated) ----------
+// Per pack: SOL is paid -> swapped into $RIPS -> deposited in the Pool House -> the Pool House buys each card's coin with $RIPS.
+// Selling runs it backwards: coin -> $RIPS -> SOL. Prices are real reads (SOL and coins via Jupiter, plus the coin list the app already loaded).
+// $RIPS uses DEX_CONFIG.RIPS_MINT once the coin exists, and a simulated price (DEX_CONFIG.RIPS_SIM_USD) before launch. Nothing is swapped on-chain.
+const CF = window.DEX_CONFIG || {};
+const RIPS_MINT = D.isMint(CF.RIPS_MINT) ? CF.RIPS_MINT : null;
+const PX = { sol: null, rips: null, live: false, stale: false, at: 0 }, LIVE = new Map();
+const ripsPx = () => PX.rips > 0 ? PX.rips : (Number(CF.RIPS_SIM_USD) > 0 ? Number(CF.RIPS_SIM_USD) : 0.0004);
+const curPx = m => { const v = LIVE.get(m) ?? D.market.by.get(m)?.priceUsd; return v > 0 && isFinite(v) ? Number(v) : null; };
+const usd2 = v => !isFinite(v) ? "–" : v >= 1 ? "$" + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : D.price(v);
+const amt = n => !isFinite(n) ? "–" : n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? Math.round(n).toLocaleString() : n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n > 0 ? String(+n.toPrecision(3)) : "0";
+// Reads SOL, $RIPS (when it has a mint) and any given coin mints from Jupiter's price endpoint (cached 30s). Falls back to the last known SOL price.
+async function refreshPx(mints = []) {
+  const ids = [D.SOL, ...(RIPS_MINT ? [RIPS_MINT] : []), ...mints]; let j = new Map();
+  try { j = await D.jupPrices(ids); } catch {}
+  let sp = j.get(D.SOL)?.usd; if (!(sp > 0)) sp = await D.solUsd().catch(() => null);
+  if (sp > 0) { PX.sol = sp; PX.stale = false; } else if (!(PX.sol > 0) && S.lastSol > 0) { PX.sol = S.lastSol; PX.stale = true; }
+  const r = RIPS_MINT ? j.get(RIPS_MINT)?.usd : null;
+  if (r > 0) { PX.rips = r; PX.live = true; } else { PX.rips = null; PX.live = false; }
+  mints.forEach(m => { const v = j.get(m)?.usd; if (v > 0) LIVE.set(m, v); });
+  PX.at = Date.now(); return PX;
+}
+
 // ---------- definitions ----------
 const RARITY = [
   { k: "common", n: "Common", c: "#b4bcc9", c2: "#6d7686", w: 1 },
@@ -41,12 +64,13 @@ const TRAITS = { momentum: ["Rising", "Stable", "Volatile"], volume: ["Low", "Me
 const DEMO_COINS = [["Mossy Moon", "MOSS"], ["Dewdrop", "DEW"], ["Bramble Bear", "BRMBL"], ["Fern Finance", "FERN"], ["Acorn Club", "ACORN"], ["Pollen Punk", "POLLN"], ["Canopy Cat", "CANPY"], ["Root Rocket", "ROOT"], ["Sprout Sloth", "SLOTH"], ["Petal Pup", "PETAL"], ["Moonbeam Maple", "MAPLE"], ["Lichen Lords", "LICHN"], ["Seedling Ape", "SEEDY"], ["Willow Whale", "WILLO"]].map(([name, symbol]) => ({ mint: null, name, symbol, img: "", demo: true }));
 
 // ---------- demo state (localStorage via D.store) ----------
-const def = () => ({ bal: START, spent: 0, packs: [], cards: [], sales: [], muted: false });
+const def = () => ({ bal: START, spent: 0, packs: [], cards: [], sales: [], muted: false, lastSol: 0, pool: { sol: 0, rips: 0, spent: 0, back: 0, usd: 0, swaps: 0 } });
 const isCard = c => c && typeof c.id === "string" && c.rarity in RI && Number.isFinite(c.alloc) && typeof c.pull === "string" && c.traits;
 function load() {
   const s = D.store.get(KEY, null), d = def(); if (!s || typeof s !== "object") return d;
   return { bal: Number.isFinite(s.bal) ? Math.max(0, Math.round(s.bal)) : d.bal, spent: Number.isFinite(s.spent) ? Math.max(0, Math.round(s.spent)) : 0,
-    packs: Array.isArray(s.packs) ? s.packs.filter(p => p && typeof p.id === "string" && Array.isArray(p.ids)) : [], cards: Array.isArray(s.cards) ? s.cards.filter(isCard) : [], sales: Array.isArray(s.sales) ? s.sales.filter(x => x && typeof x.id === "string" && Number.isFinite(x.proceeds)) : [], muted: !!s.muted };
+    packs: Array.isArray(s.packs) ? s.packs.filter(p => p && typeof p.id === "string" && Array.isArray(p.ids)) : [], cards: Array.isArray(s.cards) ? s.cards.filter(isCard) : [], sales: Array.isArray(s.sales) ? s.sales.filter(x => x && typeof x.id === "string" && Number.isFinite(x.proceeds)) : [], muted: !!s.muted, lastSol: Number.isFinite(s.lastSol) && s.lastSol > 0 ? s.lastSol : 0,
+    pool: ["sol", "rips", "spent", "back", "usd", "swaps"].reduce((o, k) => (o[k] = Number.isFinite(s.pool?.[k]) && s.pool[k] >= 0 ? s.pool[k] : 0, o), {}) };
 }
 let S = load();
 const setMuted = v => { S.muted = !!v; save(); if (D.sfx) D.sfx.enabled = !S.muted; };
@@ -70,13 +94,20 @@ function allocate(priceU, rars) {
   const w = rars.map(r => RARITY[RI[r]].w * (0.75 + rnd() * 0.5)), t = w.reduce((a, b) => a + b, 0), parts = w.map(x => Math.floor(priceU * x / t));
   parts[parts.indexOf(Math.max(...parts))] += priceU - parts.reduce((a, b) => a + b, 0); return parts;
 }
-function generate(pack) {
-  const priceU = Math.round(pack.price * 1e6), { coins } = pool(), picks = sample(coins, pack.cards);
+function draw(pack) {
+  const { coins } = pool(), picks = sample(coins, pack.cards);
   const rars = picks.map(() => pickW(RARITY, r => pack.odds[r.k]).k).sort((a, b) => RI[a] - RI[b]); // best pull comes last
-  const amts = allocate(priceU, rars), pullId = "P" + hex(10), ts = Date.now();
-  const cards = picks.map((t, i) => ({ id: "SR-" + hex(8), pull: pullId, i, pack: pack.id, ts, mint: t.mint, name: t.name, symbol: t.symbol, img: t.img, demo: t.demo, px: t.px || null,
-    rarity: rars[i], alloc: amts[i], traits: traitsFor(rars[i]), seed: rint(1e9) }));
-  return { priceU, cards, pull: { id: pullId, packId: pack.id, price: priceU, ts, ids: cards.map(c => c.id), best: rars[rars.length - 1], total: amts.reduce((a, b) => a + b, 0) } };
+  return { picks, rars };
+}
+// Builds the pull. Each card's share of the pack price is valued in USD at the SOL price, converted to $RIPS at the $RIPS price, then to coin units at the coin's price.
+function generate(pack, d, ctx) {
+  const priceU = Math.round(pack.price * 1e6), { picks, rars } = d, amts = allocate(priceU, rars), pullId = "P" + hex(10), ts = Date.now();
+  const cards = picks.map((t, i) => { const usd = amts[i] / 1e6 * ctx.sol, px = ctx.coin.get(t.mint) || t.px || null;
+    return { id: "SR-" + hex(8), pull: pullId, i, pack: pack.id, ts, mint: t.mint, name: t.name, symbol: t.symbol, img: t.img, demo: t.demo, px, usd, rips: usd / ctx.rips, qty: px > 0 ? usd / px : null,
+      rarity: rars[i], alloc: amts[i], traits: traitsFor(rars[i]), seed: rint(1e9) }; });
+  const usd = priceU / 1e6 * ctx.sol;
+  return { priceU, cards, pull: { id: pullId, packId: pack.id, price: priceU, ts, ids: cards.map(c => c.id), best: rars[rars.length - 1], total: amts.reduce((a, b) => a + b, 0),
+    usd, rips: usd / ctx.rips, solPx: ctx.sol, ripsPx: ctx.rips, ripsLive: !!ctx.live, sig: "SIM-" + hex(16) } };
 }
 const cardMap = () => new Map(S.cards.map(c => [c.id, c]));
 const pullCards = p => S.cards.filter(c => c.pull === p.id).sort((a, b) => a.i - b.i);
@@ -86,22 +117,25 @@ const stats = () => {
   return { packs: S.packs.length, spent: S.spent, tokens: uniq.size, cards: S.cards.length, leg: S.cards.filter(c => c.rarity === "legendary").length,
     held: held.length, sold: S.cards.length - held.length, value: held.reduce((s, c) => s + c.alloc, 0), returned: S.sales.reduce((s, x) => s + x.proceeds, 0) };
 };
-// Demo sell value: allocation scaled by the change between the price saved at pull time and the latest price the app already holds.
-// With no price on either side the value stays at the allocation. The ratio is capped at 0 to 5x so a demo can't be inflated by a bad quote.
+// Sell value: each held coin is sold for $RIPS and the $RIPS swapped back to SOL, at the latest prices (coin units x coin price / SOL price).
+// Cards with no coin price (sample coins, older saves) are valued at their allocation. The value is capped at 0 to 5x the allocation so a bad quote can't inflate a demo.
 function sellQuote() {
-  const rows = new Map(); let capped = false;
+  const rows = new Map(); let capped = false; const sp = PX.sol > 0 ? PX.sol : S.lastSol > 0 ? S.lastSol : 0, rp = ripsPx();
   for (const c of S.cards) { if (c.sold) continue;
-    const cur = c.mint ? D.market.by.get(c.mint)?.priceUsd : null, ok = c.px > 0 && cur > 0 && isFinite(cur); let ratio = ok ? cur / c.px : 1;
-    if (ratio > 5) { ratio = 5; capped = true; }
-    const k = c.mint || "d:" + c.symbol, r = rows.get(k) || { key: k, name: c.name, symbol: c.symbol, mint: c.mint, n: 0, cost: 0, value: 0, priced: 0, ids: [] };
-    const v = Math.round(c.alloc * ratio); r.n++; r.cost += c.alloc; r.value += v; r.priced += ok ? 1 : 0; r.ids.push([c.id, v]); rows.set(k, r); }
+    const cur = c.mint ? curPx(c.mint) : null; let v, ok;
+    if (c.qty > 0 && cur && sp > 0) { v = Math.round(c.qty * cur / sp * 1e6); ok = true; }
+    else { ok = c.px > 0 && !!cur; v = Math.round(c.alloc * (ok ? cur / c.px : 1)); }
+    if (v > c.alloc * 5) { v = c.alloc * 5; capped = true; }
+    const k = c.mint || "d:" + c.symbol, r = rows.get(k) || { key: k, name: c.name, symbol: c.symbol, mint: c.mint, n: 0, cost: 0, value: 0, rips: 0, priced: 0, ids: [] };
+    r.n++; r.cost += c.alloc; r.value += v; r.rips += sp > 0 ? v / 1e6 * sp / rp : 0; r.priced += ok ? 1 : 0; r.ids.push([c.id, v]); rows.set(k, r); }
   const list = [...rows.values()].sort((a, b) => b.value - a.value);
-  return { list, positions: list.length, cards: list.reduce((s, r) => s + r.n, 0), cost: list.reduce((s, r) => s + r.cost, 0), total: list.reduce((s, r) => s + r.value, 0), capped, pricedAny: list.some(r => r.priced) };
+  return { list, positions: list.length, cards: list.reduce((s, r) => s + r.n, 0), cost: list.reduce((s, r) => s + r.cost, 0), total: list.reduce((s, r) => s + r.value, 0), rips: list.reduce((s, r) => s + r.rips, 0), capped, pricedAny: list.some(r => r.priced), sp, rp };
 }
 function sellAll() {
   const q = sellQuote(); if (!q.cards) return null; const ts = Date.now(), sid = "SL" + hex(10), byId = new Map(S.cards.map(c => [c.id, c]));
   q.list.forEach(r => r.ids.forEach(([id, v]) => { const c = byId.get(id); if (c && !c.sold) c.sold = { ts, value: v, sale: sid }; }));
-  S.bal += q.total; S.sales.unshift({ id: sid, ts, positions: q.positions, cards: q.cards, cost: q.cost, proceeds: q.total, items: q.list.map(r => ({ symbol: r.symbol, name: r.name, mint: r.mint, n: r.n, cost: r.cost, value: r.value, priced: r.priced > 0 })) });
+  S.bal += q.total; S.sales.unshift({ id: sid, ts, positions: q.positions, cards: q.cards, cost: q.cost, proceeds: q.total, rips: q.rips, solPx: q.sp, ripsPx: q.rp, items: q.list.map(r => ({ symbol: r.symbol, name: r.name, mint: r.mint, n: r.n, cost: r.cost, value: r.value, rips: r.rips, priced: r.priced > 0 })) });
+  S.pool.back += q.rips; S.pool.swaps += q.cards + 1; // every coin sold for $RIPS, then one $RIPS -> SOL swap
   save(); return q;
 }
 const pct = v => String(v < 1 ? +v.toFixed(2) : +v.toFixed(1));
@@ -215,11 +249,11 @@ document.addEventListener("error", e => {
 function cardHTML(c) {
   const ri = RI[c.rarity], R = RARITY[ri], t = c.traits, fin = t.finish.toLowerCase().replace(/\s/g, "");
   return `<div class="rc r-${c.rarity} f-${fin}${c.sold ? " sold" : ""}" data-card="${esc(c.id)}" style="--rc:${R.c};--rc2:${R.c2}"><div class="rc-in">
-    <div class="rc-top"><span class="rc-rar">${gem(ri)}${R.n}</span><span class="rc-amt" title="Simulated allocation">${sol(c.alloc)} SOL</span></div>
+    <div class="rc-top"><span class="rc-rar">${gem(ri)}${R.n}</span><span class="rc-amt" title="Simulated value at pull time">${c.usd > 0 ? usd2(c.usd) : sol(c.alloc) + " SOL"}</span></div>
     <div class="rc-art">${artBg(c)}<i class="rc-rays"></i><i class="rc-tex"></i><i class="rc-spark"></i>${logo(c)}<img class="rc-frame" src="${FRAME(c.rarity)}" alt="" draggable="false"><i class="rc-vig"></i></div>
     <div class="rc-id"><div class="rc-name">${esc(c.name)}</div><div class="rc-tick">$${esc(c.symbol)}</div></div>
     <div class="rc-traits"><span>${t.finish}</span><span>${t.edition}</span><span>${t.momentum}</span></div>
-    <div class="rc-foot"><span class="rc-serial">No. ${esc(c.id.slice(3))}</span><span>Sim. ${sol(c.alloc)}</span></div>
+    <div class="rc-foot"><span class="rc-serial">No. ${esc(c.id.slice(3))}</span><span>${c.rips > 0 ? amt(c.rips) + " RIPS" : "Sim. " + sol(c.alloc)}</span></div>
     <i class="rc-foil"></i><i class="rc-shine"></i>${c.sold ? `<span class="rc-sold">Sold</span>` : ""}</div></div>`;
 }
 
@@ -321,6 +355,15 @@ function confirmBox(title, text, ok) {
 
 // ---------- card details + sharing ----------
 const dt = ts => new Date(ts).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function fundRows(c) {
+  const pl = S.packs.find(x => x.id === c.pull), row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  if (!(c.rips > 0)) return row("Simulated allocation", `${sol(c.alloc)} SOL`) + row("Simulated value", `${sol(c.alloc)} SOL <small>at pull time, doesn't track the market</small>`);
+  const cur = c.mint ? curPx(c.mint) : null, now = c.qty > 0 && cur ? c.qty * cur : null;
+  return row("Funded by", `${sol(c.alloc)} SOL <small>≈ ${usd2(c.usd)}${pl?.solPx ? " at SOL " + usd2(pl.solPx) : ""}</small>`)
+    + row("Swapped to $RIPS", `${amt(c.rips)} RIPS <small>@ ${D.price(pl?.ripsPx || ripsPx())}${pl?.ripsLive ? "" : " (sim.)"}</small>`)
+    + row("Pool House bought", c.qty > 0 ? `${amt(c.qty)} $${esc(c.symbol)} <small>@ ${D.price(c.px)} at pull</small>` : `<small>${c.demo ? "sample coin, nothing to price" : "no price available for this coin"}</small>`)
+    + row("Value now", now != null ? `${usd2(now)} <small>${pctTxt(now, c.usd)} vs pull, live coin price</small>` : `${usd2(c.usd)} <small>at pull time</small>`);
+}
 function openCard(id) {
   const c = cardMap().get(id); if (!c) return; const R = RARITY[RI[c.rarity]], t = c.traits, pk = packOf(c.pack);
   const copies = S.cards.filter(x => x.id !== c.id && (c.mint ? x.mint === c.mint : x.symbol === c.symbol && !x.mint)).sort(better);
@@ -328,7 +371,7 @@ function openCard(id) {
   const m = openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button>
     <div class="rp-m-card" style="--rc:${R.c}">${cardHTML(c)}</div>
     <div class="rp-m-info"><div><span class="rp-chip" style="--rc:${R.c}">${gem(RI[c.rarity])}${R.n}</span><h2>${esc(c.name)}</h2><p class="muted">$${esc(c.symbol)}${c.demo ? " · sample coin" : ""}</p></div>
-    <dl class="rp-dl"><div><dt>Simulated allocation</dt><dd>${sol(c.alloc)} SOL</dd></div><div><dt>Simulated value</dt><dd>${sol(c.alloc)} SOL <small>at pull time, doesn't track the market</small></dd></div>
+    <dl class="rp-dl">${fundRows(c)}
     <div><dt>Status</dt><dd>${c.sold ? `Sold for ${sol(c.sold.value)} SOL <small>simulated, ${esc(dt(c.sold.ts))}</small>` : "Held"}</dd></div><div><dt>Pack</dt><dd>${esc(pk.name)}</dd></div><div><dt>Discovered</dt><dd>${dt(c.ts)}</dd></div><div><dt>Card ID</dt><dd><code>${esc(c.id)}</code></dd></div>
     <div><dt>Mint</dt><dd>${c.mint ? `<code>${esc(short(c.mint, 6, 6))}</code>` : "Sample coin, no mint"}</dd></div></dl>
     <div><h3>Collectible attributes</h3><div class="rp-tiles">${tile("Finish", t.finish)}${tile("Edition", t.edition)}${tile("Momentum", t.momentum)}${tile("Volume", t.volume)}${tile("Market class", t.cls)}${tile("Ecosystem", t.eco)}</div>
@@ -351,25 +394,28 @@ function openInside(p) {
   openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:${p.a}">${esc(p.name)}</span><h2>What's inside</h2>
     <p class="muted">${n} cards per pack, ${p.price} SOL (demo). Each card is a random token from the list below with a random rarity. The tokens in these examples are just samples.</p></div>
     <div class="rp-in-row">${cards.map((c, i) => `<div class="rp-in-cell" style="--rc:${RARITY[i].c}"><div class="rp-in-card">${cardHTML(c)}</div><b>${RARITY[i].n}</b><span>${pct(p.odds[RARITY[i].k])}% per card</span><span>${+rows[i].per.toFixed(2)} per pack</span><span>~${sol(rows[i].alloc)} SOL each</span></div>`).join("")}</div>
-    <div class="rp-ev"><b>Simulated EV: 1.00×</b><p>The full ${p.price} SOL is always split across the ${n} cards you pull, bigger shares going to rarer cards, so value at pull time equals the price. It is not a prediction: what a card is worth later depends on market moves, and rarity says nothing about a token's price, safety or performance.</p></div>
+    <div class="rp-ev"><b>Simulated EV: 1.00×</b><p>Your SOL is swapped into $RIPS, deposited in the Pool House, and the Pool House buys each coin with $RIPS. The full ${p.price} SOL is always split across the ${n} cards you pull, bigger shares going to rarer cards, so value at pull time equals the price. It is not a prediction: what a card is worth later depends on market moves, and rarity says nothing about a token's price, safety or performance.</p></div>
     <div><h3>Tokens that can appear (${coins.length}${live >= 16 ? "" : ", sample coins"})</h3><div class="rp-toks">${shown.map(tok).join("")}${coins.length > shown.length ? `<span class="rp-tok more">+${coins.length - shown.length} more</span>` : ""}</div><p class="hint">A token never shows up twice in the same pack, but can repeat across packs.</p></div>`, "inside");
 }
 const pctTxt = (v, c) => c > 0 ? `${v >= c ? "+" : ""}${((v / c - 1) * 100).toFixed(1)}%` : "";
-function openSell() {
+async function openSell() {
+  if (!S.cards.some(c => !c.sold)) return D.toast("There's nothing held to sell.", { ttl: 2000 });
+  await refreshPx([...new Set(S.cards.filter(c => !c.sold && c.mint).map(c => c.mint))]); // latest SOL and coin prices before quoting
   const q = sellQuote(); if (!q.cards) return D.toast("There's nothing held to sell.", { ttl: 2000 });
-  const rows = q.list.map(r => `<li><span class="rp-s-t"><b>$${esc(r.symbol)}</b><small>${esc(r.name)}${r.n > 1 ? " · " + r.n + " cards" : ""}</small></span><span class="rp-s-a">${sol(r.cost)}<small>allocated</small></span><span class="rp-s-v"><b>${sol(r.value)}</b><small>${r.priced ? pctTxt(r.value, r.cost) + " vs pull price" : "at allocation"}</small></span></li>`).join("");
+  const rows = q.list.map(r => `<li><span class="rp-s-t"><b>$${esc(r.symbol)}</b><small>${esc(r.name)}${r.n > 1 ? " · " + r.n + " cards" : ""}</small></span><span class="rp-s-a">${sol(r.cost)}<small>allocated</small></span><span class="rp-s-v"><b>${sol(r.value)}</b><small>${r.rips > 0 ? amt(r.rips) + " RIPS · " : ""}${r.priced ? pctTxt(r.value, r.cost) + " vs pull" : "at allocation"}</small></span></li>`).join("");
   const m = openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:#d8a73f">Demo sale</span><h2>Sell all positions?</h2>
-    <p class="muted">${q.positions} token position${q.positions > 1 ? "s" : ""} (${q.cards} card${q.cards > 1 ? "s" : ""}). This is a simulation: no wallet, no swap, no real SOL.</p></div>
+    <p class="muted">${q.positions} token position${q.positions > 1 ? "s" : ""} (${q.cards} card${q.cards > 1 ? "s" : ""}). This is a simulation: no wallet, no swap, no real SOL. The Pool House sells each coin for $RIPS, then swaps the $RIPS back to SOL.</p></div>
     <ul class="rp-sell-list">${rows}</ul>
+    ${q.rips > 0 ? `<div class="rp-route">Coins<i>→</i><b>${amt(q.rips)} RIPS</b><i>→</i><b>${sol(q.total)} SOL</b>${q.sp > 0 ? `<small>≈ ${usd2(q.total / 1e6 * q.sp)}</small>` : ""}</div>` : ""}
     <div class="rp-sell-total"><span>Estimated total returned (simulated)</span><b>${sol(q.total)} SOL</b></div>
-    <p class="hint">Estimates scale each allocation by the change between the price saved when you pulled the card and the latest price this app has, when both exist; otherwise the allocation is used as is. They aren't quotes, not a promise of any return, and the real market may differ.${q.capped ? " Changes above 5x are capped in the demo." : ""} Sold cards stay in your collection marked Sold.</p>
+    <p class="hint">Estimates value each coin at its latest price and convert through $RIPS to SOL at today's SOL and $RIPS prices. Cards with no coin price are valued at their allocation. They aren't quotes, fees and slippage aren't modeled, and the real market may differ.${q.capped ? " Changes above 5x are capped in the demo." : ""} Sold cards stay in your collection marked Sold.</p>
     <div class="rp-row"><button class="btn" data-m="close">Cancel</button><button class="btn primary" data-m="sellok">Confirm demo sale</button></div>`, "sell");
   let done = false;
   m.el.addEventListener("click", e => { if (!e.target.closest("[data-m=sellok]") || done) return; done = true; closeModal(m); const r = sellAll(); if (r) { D.toast(`Sold ${r.positions} position${r.positions > 1 ? "s" : ""} for ${sol(r.total)} demo SOL (simulated)`, { type: "success", ttl: 5000 }); changed(); } });
 }
 function openSaleDetail(x) {
-  const rows = x.items.map(r => `<li><span class="rp-s-t"><b>$${esc(r.symbol)}</b><small>${esc(r.name)}${r.n > 1 ? " · " + r.n + " cards" : ""}</small></span><span class="rp-s-a">${sol(r.cost)}<small>allocated</small></span><span class="rp-s-v"><b>${sol(r.value)}</b><small>${r.priced ? pctTxt(r.value, r.cost) : "at allocation"}</small></span></li>`).join("");
-  openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:#d8a73f">Demo sale</span><h2>Sale on ${esc(dt(x.ts))}</h2><p class="muted">${x.positions} positions, ${x.cards} cards. Simulated.</p></div><ul class="rp-sell-list">${rows}</ul><div class="rp-sell-total"><span>Returned (simulated)</span><b>${sol(x.proceeds)} SOL</b></div>`, "sell");
+  const rows = x.items.map(r => `<li><span class="rp-s-t"><b>$${esc(r.symbol)}</b><small>${esc(r.name)}${r.n > 1 ? " · " + r.n + " cards" : ""}</small></span><span class="rp-s-a">${sol(r.cost)}<small>allocated</small></span><span class="rp-s-v"><b>${sol(r.value)}</b><small>${r.rips > 0 ? amt(r.rips) + " RIPS · " : ""}${r.priced ? pctTxt(r.value, r.cost) : "at allocation"}</small></span></li>`).join("");
+  openModal(`<button class="rp-x" data-m="close" aria-label="Close">×</button><div><span class="rp-chip" style="--rc:#d8a73f">Demo sale</span><h2>Sale on ${esc(dt(x.ts))}</h2><p class="muted">${x.positions} positions, ${x.cards} cards. Simulated.</p></div><ul class="rp-sell-list">${rows}</ul>${x.rips > 0 ? `<div class="rp-route">Coins<i>→</i><b>${amt(x.rips)} RIPS</b><i>→</i><b>${sol(x.proceeds)} SOL</b></div>` : ""}<div class="rp-sell-total"><span>Returned (simulated)</span><b>${sol(x.proceeds)} SOL</b></div>`, "sell");
 }
 const shareText = c => `I just pulled a ${RARITY[RI[c.rarity]].n.toUpperCase()} $${c.symbol} card from Sapling Rips! Card ${c.id}. (Demo game: simulated SOL, nothing was bought.)`;
 const loadImg = (src, cors) => new Promise(res => { const i = new Image(); if (cors) i.crossOrigin = "anonymous"; const t = setTimeout(() => res(null), 5000); i.onload = () => { clearTimeout(t); res(i); }; i.onerror = () => { clearTimeout(t); res(null); }; i.referrerPolicy = "no-referrer"; i.src = src; });
@@ -385,7 +431,7 @@ async function drawShare(c) {
   g.textAlign = "center"; g.fillStyle = "#e9fff3"; g.font = `800 46px ${serif}`; g.fillText(`I pulled a ${R.n.toUpperCase()} $${c.symbol}`, W / 2, 105);
   const x = 190, y = 150, w = 700, h = 980; g.save(); g.shadowColor = rgba(R.c, .7); g.shadowBlur = 70; rrect(g, x, y, w, h, 44); const fr = g.createLinearGradient(x, y, x + w, y + h); fr.addColorStop(0, R.c); fr.addColorStop(.5, R.c2); fr.addColorStop(1, R.c); g.fillStyle = fr; g.fill(); g.restore();
   rrect(g, x + 12, y + 12, w - 24, h - 24, 34); g.fillStyle = "#07140f"; g.fill();
-  g.textAlign = "left"; g.fillStyle = R.c; g.font = `700 28px ${sans}`; g.fillText(R.n.toUpperCase(), x + 40, y + 70); g.textAlign = "right"; g.fillStyle = "#e9fff3"; g.fillText(`${sol(c.alloc)} SOL`, x + w - 40, y + 70);
+  g.textAlign = "left"; g.fillStyle = R.c; g.font = `700 28px ${sans}`; g.fillText(R.n.toUpperCase(), x + 40, y + 70); g.textAlign = "right"; g.fillStyle = "#e9fff3"; g.fillText(c.usd > 0 ? usd2(c.usd) : `${sol(c.alloc)} SOL`, x + w - 40, y + 70);
   const ax = x + 40, ay = y + 100, aw = w - 80, ah = 600; g.save(); rrect(g, ax, ay, aw, ah, 26); g.clip();
   const art = await svgImg(artBg(c).replace(/id="ab\d+"/, 'id="sg"').replace(/url\(#ab\d+\)/, "url(#sg)")); if (art) g.drawImage(art, ax, ay, aw, ah); else { g.fillStyle = R.c2; g.fillRect(ax, ay, aw, ah); } g.restore();
   const cx = ax + aw / 2, cy = ay + ah * .49, lr = Math.round(aw * .545 / 2); const frm = await loadImg(FRAME(c.rarity)); let li = c.img ? await loadImg(c.img, true) : null; if (!li) li = await svgImg(mascot(c.symbol + c.name));
@@ -420,28 +466,53 @@ async function openShare(c) {
 
 // ---------- pack opening overlay ----------
 let ov = null, busy = false;
-function startRip(pack) {
+async function startRip(pack) {
   if (busy || ov) return; const priceU = Math.round(pack.price * 1e6);
   if (S.bal < priceU) return D.toast("Not enough demo SOL. Add some or reset the demo.", { type: "error" });
-  busy = true; // set synchronously so a second click can never open a second pack
-  let g; try { g = generate(pack); } catch (e) { console.error(e); busy = false; return D.toast("Couldn't open that pack. Nothing was spent.", { type: "error" }); }
-  S.bal -= g.priceU; S.spent += g.priceU; S.packs.unshift(g.pull); S.cards.unshift(...g.cards); save(); // the result is fixed and saved before any animation runs
-  Snd.unlock(); changed(); openPull(g.pull, "fresh");
+  busy = true; Snd.unlock(); // busy is set synchronously so a second click can never open a second pack
+  const btn = $(".rp-rip"), label = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = "Getting live prices…"; }
+  let g;
+  try {
+    const d = draw(pack); await refreshPx(d.picks.map(t => t.mint).filter(Boolean));
+    if (!(PX.sol > 0)) throw new Error("no SOL price");
+    const coin = new Map(); d.picks.forEach(t => { const v = t.mint && LIVE.get(t.mint); if (v > 0) coin.set(t.mint, v); });
+    g = generate(pack, d, { sol: PX.sol, rips: ripsPx(), live: PX.live, coin });
+  } catch (e) { console.error(e); busy = false; if (btn) { btn.disabled = false; btn.textContent = label; } return D.toast("Couldn't get live prices for that pack. Nothing was spent.", { type: "error" }); }
+  const P = S.pool; S.bal -= g.priceU; S.spent += g.priceU; S.packs.unshift(g.pull); S.cards.unshift(...g.cards);
+  P.sol += g.priceU; P.rips += g.pull.rips; P.spent += g.pull.rips; P.usd += g.pull.usd; P.swaps += 1 + g.cards.length; // SOL -> $RIPS once, then one $RIPS -> coin swap per card
+  S.lastSol = g.pull.solPx; save(); // the result is fixed and saved before any animation runs
+  changed(); openPull(g.pull, "fresh");
 }
 function closeOverlay() { const o = ov; ov = null; busy = false; if (o) { warm(o.pack); o.dead = true; o.fx?.destroy(); o.el.remove(); document.body.classList.remove("rp-lock"); changed(); } }
+const buyLine = c => c.qty > 0 ? `Pool House bought ${amt(c.qty)} $${c.symbol} with ${amt(c.rips)} RIPS` : c.rips > 0 ? `Pool House set aside ${amt(c.rips)} RIPS for $${c.symbol} (${c.demo ? "sample coin" : "no price"})` : "";
+function procHTML(pull, pack, n) {
+  const st = (k, t, d) => `<li data-k="${k}"><i class="pc-dot" aria-hidden="true"></i><span><b>${t}</b><small>${d}</small></span></li>`;
+  return `<ol class="rp-proc" aria-label="Pack purchase process (simulated)">${st(0, "Pay " + pack.price + " SOL", `≈ ${usd2(pull.usd)} · SOL ${usd2(pull.solPx)}`)}${st(1, "Swap SOL → $RIPS", `${amt(pull.rips)} RIPS @ ${D.price(pull.ripsPx)}${pull.ripsLive ? "" : " (sim.)"}`)}${st(2, "Deposit into Pool House", `+${amt(pull.rips)} RIPS for the cards`)}${st(3, `Buy ${n} coins with $RIPS`, `${n} swaps, RIPS → coin`)}</ol>`;
+}
+function receiptHTML(pull, cards, pack) {
+  if (!(pull.rips > 0)) return "";
+  const rows = cards.slice().reverse().map(c => `<li><span class="rp-r-t"><b>$${esc(c.symbol)}</b><small>${RARITY[RI[c.rarity]].n}</small></span><span>${amt(c.rips)} RIPS</span><span>${c.qty > 0 ? amt(c.qty) + " $" + esc(c.symbol) : "no price"}</span><span>${c.px > 0 ? D.price(c.px) : "–"}</span></li>`).join("");
+  return `<section class="rp-rcpt" aria-label="Simulated transaction receipt"><h3>Transaction receipt <small>simulated · ${esc(pull.sig || "")}</small></h3>
+    <ol class="rp-rflow"><li><b>${sol(pull.price)} SOL</b><small>paid · ${usd2(pull.usd)} at ${usd2(pull.solPx)} per SOL</small></li><li><b>${amt(pull.rips)} RIPS</b><small>bought @ ${D.price(pull.ripsPx)}${pull.ripsLive ? "" : " (sim.)"}</small></li><li><b>Pool House</b><small>+${amt(pull.rips)} RIPS deposited</small></li><li><b>${cards.length} coins</b><small>bought with RIPS</small></li></ol>
+    <ul class="rp-rrows"><li class="hd"><span>Coin</span><span>RIPS spent</span><span>Received</span><span>Coin price</span></li>${rows}</ul>
+    <p class="hint">Prices were read live when you opened the pack. Fees, slippage and price impact aren't modeled, and nothing was swapped on-chain.</p></section>`;
+}
 function openPull(pull, mode) {
   closeOverlay(); busy = mode === "fresh";
   const pack = packOf(pull.packId), cards = pullCards(pull), fresh = mode === "fresh", n = cards.length, T = reduced() ? .25 : 1;
   const el = document.createElement("div"); el.className = "rp-ov"; el.dataset.phase = fresh ? "enter" : "reveal"; el.tabIndex = -1;
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", fresh ? "Opening " + pack.name : "Pack results"); el.style.setProperty("--pa", pack.a); el.style.setProperty("--pb", pack.b);
   el.innerHTML = `<canvas class="rp-fx" aria-hidden="true"></canvas><div class="rp-flash" aria-hidden="true"></div>
-    <i class="rp-dust" aria-hidden="true"></i><div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
-    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck" style="--pimg:url(${pack.img});--zt:${tornPoly.top};--zb:${tornPoly.bot}">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div><div class="rp-sleeve" aria-hidden="true"><i class="sl-bot"></i><i class="sl-top"></i><svg class="sl-line" viewBox="0 0 100 140" preserveAspectRatio="none"><path d="${tornPath}" pathLength="1"/></svg></div></div>`).join("") : ""}</div></div>
+    <i class="rp-dust" aria-hidden="true"></i><div class="rp-top"><span class="rp-demo-tag">Simulated · SOL → $RIPS → coins · nothing is bought on-chain</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
+    ${fresh ? procHTML(pull, pack, n) : ""}<div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck" style="--pimg:url(${pack.img});--zt:${tornPoly.top};--zb:${tornPoly.bot}">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div><div class="rp-sleeve" aria-hidden="true"><i class="sl-bot"></i><i class="sl-top"></i><svg class="sl-line" viewBox="0 0 100 140" preserveAspectRatio="none"><path d="${tornPath}" pathLength="1"/></svg></div></div>`).join("") : ""}</div></div>
     <p class="rp-hint" aria-live="polite"></p><div class="rp-tray"></div><div class="rp-sum" hidden></div>`;
   document.body.append(el); document.body.classList.add("rp-lock");
   const fx = makeFx($(".rp-fx", el)), ctl = ov = { el, fx, dead: false, phase: el.dataset.phase, idx: 0, flipped: false, pull, pack, cards, next, skip, closeNow: closeOverlay };
   const phase = p => { ctl.phase = el.dataset.phase = p; };
   const hint = t => { $(".rp-hint", el).textContent = t; };
+  const procLis = () => $$(".rp-proc li", el);
+  const mark = (i, st) => procLis().forEach((x, k) => { if (k === i) x.dataset.s = st; x.classList.toggle("cur", k === i && st === "run"); });
+  const finishProc = () => { procLis().forEach(x => { x.dataset.s = "done"; x.classList.remove("cur"); }); const pr = $(".rp-proc", el); if (pr) setTimeout(() => pr.classList.add("fade"), 1800 * T); };
   const flash = (c, a = .6) => { const f = $(".rp-flash", el); f.style.setProperty("--fc", c); f.style.setProperty("--fa", a); f.classList.remove("on"); void f.offsetWidth; f.classList.add("on"); };
   const shake = ms => { if (reduced()) return; el.classList.add("shake"); setTimeout(() => el.classList.remove("shake"), ms); };
   const center = node => { const r = node.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
@@ -480,7 +551,7 @@ function openPull(pull, mode) {
         sh.style.cssText = `left:${6 + rnd() * 88}%;top:27%;--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - 30).toFixed(0)}px;--r:${((rnd() - .5) * 760).toFixed(0)}deg;--s:${(9 + rnd() * 24).toFixed(0)}px;animation-delay:${(.3 + rnd() * .12).toFixed(2)}s;clip-path:polygon(${(rnd() * 30).toFixed(0)}% 0,100% ${(rnd() * 40).toFixed(0)}%,${(60 + rnd() * 40).toFixed(0)}% 100%,0 ${(50 + rnd() * 50).toFixed(0)}%)`;
         node.append(sh); setTimeout(() => sh.remove(), 1500); }
       setTimeout(() => { if (ctl.dead) return; node.classList.add("on"); Snd.flip(); setTimeout(() => celebrate(c, node), reduced() ? 0 : 340 * T); }, gap);
-      hint(ctl.idx < n - 1 ? "Tap for the next card" : "Tap to see your full pull"); return;
+      hint((buyLine(c) ? buyLine(c) + "\n" : "") + (ctl.idx < n - 1 ? "Tap for the next card" : "Tap to see your full pull")); return;
     }
     if (performance.now() < (ctl.lock || 0)) return;
     ctl.flipped = false; delete el.dataset.hit; $(".rp-arena", el).classList.remove("legend"); node.classList.add("gone");
@@ -489,12 +560,13 @@ function openPull(pull, mode) {
     if (ctl.idx >= n) { hint(""); setTimeout(summary, 380 * T); } else hint(`Tap the card to tear it open (${ctl.idx + 1} of ${n})`);
   }
   function summary() {
-    if (ctl.dead || ctl.phase === "summary") return; phase("summary"); delete el.dataset.hit; hint("");
+    if (ctl.dead || ctl.phase === "summary") return; phase("summary"); delete el.dataset.hit; hint(""); $(".rp-proc", el)?.remove();
     const best = cards.length ? cards[cards.length - 1] : null, price = Math.round(pack.price * 1e6), tot = cards.reduce((s, c) => s + c.alloc, 0);
     const sm = $(".rp-sum", el); sm.hidden = false; sm.dataset.best = RI[pull.best]; $("[data-o=skip]", el).hidden = true; $("[data-o=close]", el).hidden = false;
     sm.innerHTML = `<div class="rp-sum-in"><h2>${fresh ? esc(pack.name) + " opened" : "Pull from " + esc(dt(pull.ts))}</h2>
-      <p class="muted">${cards.length} cards · best pull <b style="color:${RARITY[RI[pull.best]].c}">${RARITY[RI[pull.best]].n}</b> · ${sol(tot)} SOL simulated allocation · demo only</p>
+      <p class="muted">${cards.length} cards · best pull <b style="color:${RARITY[RI[pull.best]].c}">${RARITY[RI[pull.best]].n}</b> · ${sol(tot)} SOL${pull.usd > 0 ? " (" + usd2(pull.usd) + ")" : ""} spent · simulated, demo only</p>
       <div class="rp-sum-grid">${cards.slice().reverse().map((c, i) => `<button class="rp-cell${i === 0 ? " best" : ""}" data-open="${esc(c.id)}" style="--i:${i}" aria-label="${esc(c.name)}, ${RARITY[RI[c.rarity]].n}">${cardHTML(c)}</button>`).join("")}</div>
+      ${receiptHTML(pull, cards, pack)}
       <div class="rp-row"><button class="btn primary" data-o="again" ${S.bal >= price ? "" : "disabled"}>Open another · ${pack.price} SOL</button><a class="btn" href="#/rips/collection" data-o="close">My collection</a>${best ? `<button class="btn" data-o="share">Share best pull</button>` : ""}<button class="btn" data-o="close">Done</button></div></div>`;
     $("[data-o=close]:not([hidden])", el)?.focus?.({ preventScroll: true });
     if (ctl.skipped && RI[pull.best] >= 2) fx.burst(innerWidth / 2, innerHeight * .35, RARITY[RI[pull.best]].c, 60, { sp: 7 });
@@ -513,6 +585,10 @@ function openPull(pull, mode) {
   $(".rp-c", el)?.classList.add("top");
   if (!fresh) { summary(); return; }
   hint("");
+  (async () => { // the visible purchase process: pay SOL, swap to $RIPS, deposit in the Pool House, then the coin buys finish at the burst
+    for (let i = 0; i < 3; i++) { if (ctl.dead || ctl.phase === "reveal" || ctl.phase === "summary") return; mark(i, "run"); await sleep(520 * T); if (ctl.dead || ctl.phase === "reveal" || ctl.phase === "summary") return; mark(i, "done"); }
+    if (!ctl.dead && ctl.phase !== "reveal" && ctl.phase !== "summary") mark(3, "run");
+  })();
   let vc = null, vo = null;
   if (!reduced()) { vc = vid(pack.charge, "rp-vid rp-vc"); vo = vid(pack.open, "rp-vid rp-vo"); $(".rp-vstage", el).append(vc, vo); }
   const ready = v => v.readyState >= 2 ? 1 : new Promise(r => { v.addEventListener("canplay", r, { once: true }); v.addEventListener("error", r, { once: true }); });
@@ -528,7 +604,7 @@ function openPull(pull, mode) {
     if (useV) { try { vo.currentTime = 0; } catch {} vo.play().catch(() => {}); vo.classList.add("on"); if (!await step("tear", pack.burst * 1000)) return; }
     else { if (!await step("tear", 520 * T)) return; }
     Snd.burst(); flash("#ffffff", .85); fx.burst(px, py, "#fff4c4", 60, { sp: 9 }); fx.burst(px, py, pack.a, 70, { sp: 7 });
-    phase("reveal"); hint(`Tap the card to tear it open (1 of ${n})`); el.focus({ preventScroll: true });
+    finishProc(); phase("reveal"); hint(`Tap the card to tear it open (1 of ${n})`); el.focus({ preventScroll: true });
   })();
 }
 document.addEventListener("keydown", e => {
@@ -548,7 +624,8 @@ document.addEventListener("pointermove", e => {
 document.addEventListener("pointerout", e => { const hp = e.target.closest?.(".rp-hero"); if (hp && !hp.contains(e.relatedTarget)) { const ph = hp.querySelector(".pk-photo.hero"); ph?.style.removeProperty("--rx"); ph?.style.removeProperty("--ry"); } const rc = e.target.closest?.(".rc"); if (rc && !rc.contains(e.relatedTarget)) ["--rx", "--ry"].forEach(k => rc.style.removeProperty(k)); });
 
 // ---------- views ----------
-const walletHTML = () => `<div class="rp-wal"><div class="rp-bal" title="Simulated balance. No real funds."><span>Demo balance</span><b>${sol(S.bal)} <small>SOL</small></b></div>
+const walletHTML = () => `<div class="rp-wal"><div class="rp-bal" title="Simulated balance. No real funds."><span>Demo balance</span><b>${sol(S.bal)} <small>SOL</small></b>${PX.sol > 0 ? `<small class="rp-usd">≈ ${usd2(S.bal / 1e6 * PX.sol)}</small>` : ""}</div>
+  <div class="rp-bal" title="${PX.live ? "Live $RIPS price" : "Simulated $RIPS price until the coin launches"}"><span>$RIPS${PX.live ? "" : " (sim.)"}</span><b>${D.price(ripsPx())}</b></div>
   <button class="btn sm" data-r="top">+ 1 demo SOL</button><button class="btn sm" data-r="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm danger" data-r="reset">Reset demo</button></div>`;
 const TABS = [["packs", "Packs", "#/rips"], ["collection", "My collection", "#/rips/collection"], ["history", "Pack history", "#/rips/history"]];
 const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empty-art">${packImg(PACKS[0])}</div><b>${t}</b><p>${x}</p>${a}</div>`;
@@ -556,13 +633,23 @@ const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empt
 V.rips = (root, r) => {
   const tab = ["collection", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
   let sel = PACKS[0], F = { rar: "all", q: "", sort: "new", group: true, st: "all" }, prevT = 0;
-  root.innerHTML = `<div class="rp-demo-bar" role="note"><b>Demo mode</b><span>Simulated SOL only. No wallet, no real purchases, no transactions.</span></div>
+  root.innerHTML = `<div class="rp-demo-bar" role="note"><b>Demo mode</b><span>Simulated SOL and $RIPS only. Prices are live where available. No wallet, no real purchases, no transactions.</span></div>
     <header class="rp-head"><div><h1>SAPLING RIPS</h1><p>Rip packs. Discover tokens. Build your collection.</p></div><div id="rp-wal"></div></header>
     <nav class="rp-tabs" aria-label="Sapling Rips sections">${TABS.map(([k, l, h]) => `<a href="${h}" ${k === tab ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav><div id="rp-body"></div>
-    <p class="rp-fine">Sapling Rips is a game with pretend money. Cards, rarities and attributes are collectibles only: they don't reflect, predict or promise anything about a token's price, safety or performance. Token names, tickers and logos come from Sapling's public coin list.</p>`;
+    <p class="rp-fine">Sapling Rips is a game with pretend money, including a simulated $RIPS price until the coin launches. Cards, rarities and attributes are collectibles only: they don't reflect, predict or promise anything about a token's price, safety or performance. Token names, tickers and logos come from Sapling's public coin list.</p>`;
   const body = $("#rp-body", root);
   const statStrip = items => `<div class="rp-stats">${items.map(([k, v, s]) => `<div><span>${k}</span><b>${v}</b>${s ? `<small>${s}</small>` : ""}</div>`).join("")}</div>`;
 
+  function fundHTML() {
+    const p = sel, sp = PX.sol, rp = ripsPx(), usd = sp > 0 ? p.price * sp : null, rips = usd != null ? usd / rp : null, P = S.pool, n = p.cards;
+    const st = (t, a, b) => `<li><b>${t}</b><span>${a}</span><small>${b}</small></li>`;
+    return `<div class="rp-fund-h"><div><h2>How a pack is funded</h2><p class="muted">Every rip runs through <b>$RIPS</b>: your SOL buys it, the Pool House holds it, and it is what buys the coins on your cards. Simulated now, the same flow at launch.</p></div>
+      <div class="rp-px"><span>SOL <b>${sp > 0 ? usd2(sp) : "loading…"}</b>${PX.stale ? "<em>last known</em>" : ""}</span><span>$RIPS <b>${D.price(rp)}</b><em>${PX.live ? "live" : "simulated price"}</em></span></div></div>
+    <ol class="rp-fund-flow">${st("1 · Pay SOL", p.price + " SOL", usd != null ? "≈ " + usd2(usd) : "getting price…")}${st("2 · Swap to $RIPS", rips != null ? amt(rips) + " RIPS" : "…", "bought at the $RIPS price")}${st("3 · Pool House", rips != null ? "+" + amt(rips) + " RIPS" : "…", "deposited to fund the " + n + " cards")}${st("4 · Buy the coins", n + " coins", "bought with $RIPS at live prices")}</ol>
+    ${statStrip([["$RIPS bought by packs", amt(P.rips), sol(P.sol) + " SOL in"], ["Spent on coins", amt(P.spent), "Pool House → coins"], ["Sold back to SOL", amt(P.back), "from Sell all"], ["Swaps simulated", P.swaps, "this browser"]])}`;
+  }
+  function paintFund() { const f = $("#rp-fund", root); if (f && tab === "packs") f.innerHTML = fundHTML(); }
+  const heldMints = () => [...new Set(S.cards.filter(c => !c.sold && c.mint).map(c => c.mint))];
   function paintWallet() { $("#rp-wal", root).innerHTML = walletHTML(); }
   function packsView() {
     const p = sel, s = stats(), pl = pool(), n = p.cards, price = Math.round(p.price * 1e6), can = S.bal >= price;
@@ -576,6 +663,7 @@ V.rips = (root, r) => {
         <div><h3>Chance for each card</h3><ul class="rp-odds">${odds}</ul><p class="hint">About ${sol(price / n)} SOL allocated per card on average. Per pack: ${chance(["rare", "epic", "legendary"])}% chance of a Rare or better, ${chance(["epic", "legendary"])}% Epic or better, ${chance(["legendary"])}% Legendary.</p></div>
         <div class="rp-cta"><button class="btn primary rp-rip" data-r="rip" ${can ? "" : "disabled"}>Rip pack · ${p.price} SOL</button><button class="btn" data-r="inside">See cards inside</button>${can ? "" : `<span class="warn">Not enough demo SOL. <button class="link" data-r="top">Add 1 demo SOL</button></span>`}</div>
         <p class="hint">${pl.live >= 16 ? `Tokens are drawn at random from ${pl.live} coins on Sapling's list.` : "Live coin data isn't available, so sample coins are mixed in."} Nothing is bought on-chain.</p></div></section>
+    <div id="rp-fund" class="rp-fund">${fundHTML()}</div>
     <div class="rp-packs" role="radiogroup" aria-label="Choose a pack">${PACKS.map(x => `<button class="rp-pk" role="radio" aria-checked="${x.id === p.id}" data-pack="${x.id}" style="--pa:${x.a};--pb:${x.b}"><span class="rp-pk-art">${packImg(x)}</span><span><b>${esc(x.name)}</b><small>${x.price} SOL · ${x.cards} cards</small></span></button>`).join("")}</div>`;
   }
   const filtered = () => { const q = F.q.trim().toLowerCase(); return S.cards.filter(c => (F.rar === "all" || c.rarity === F.rar) && (F.st === "all" || (F.st === "sold") === !!c.sold) && (!q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))); };
@@ -591,7 +679,7 @@ V.rips = (root, r) => {
     const cnt = k => S.cards.filter(c => c.rarity === k).length, leg = S.cards.filter(c => c.rarity === "legendary" && !c.sold).sort(better);
     body.innerHTML = `<section class="rp-sellbar"><div><b>${q.positions ? `${q.positions} token position${q.positions > 1 ? "s" : ""} held` : "Nothing held right now"}</b><small>${q.positions ? `${q.cards} card${q.cards > 1 ? "s" : ""} · est. ${sol(q.total)} SOL if sold (simulated)` : "Every card is sold. Rip more packs to rebuild."}</small></div>
       <button class="btn primary rp-sell" data-r="sell" ${q.cards ? "" : "disabled"}>Sell all</button></section>
-    ${statStrip([["Cards", s.cards, `${s.held} held · ${s.sold} sold`], ["Held value", sol(s.value) + " SOL", "simulated, at pull time"], ["Returned from sales", sol(s.returned) + " SOL", s.sold ? "simulated" : "none yet"], ["Most valuable card", `<button class="rp-link" data-open="${esc(top.id)}">$${esc(top.symbol)}</button>`, sol(top.alloc) + " SOL"]])}
+    ${statStrip([["Cards", s.cards, `${s.held} held · ${s.sold} sold`], ["Held value", sol(q.total) + " SOL", q.pricedAny ? "est. at current prices" : "simulated, at pull time"], ["Returned from sales", sol(s.returned) + " SOL", s.sold ? "simulated" : "none yet"], ["Most valuable card", `<button class="rp-link" data-open="${esc(top.id)}">$${esc(top.symbol)}</button>`, sol(top.alloc) + " SOL"]])}
     ${leg.length ? `<section class="rp-vault"><h2>Legendary vault</h2><div class="rp-vault-row">${leg.map(c => `<button class="rp-cell" data-open="${esc(c.id)}" aria-label="${esc(c.name)}, Legendary">${cardHTML(c)}</button>`).join("")}</div></section>` : ""}
     <div class="rp-bar"><div class="chips" role="group" aria-label="Filter by rarity"><button data-rar="all" aria-pressed="${F.rar === "all"}">All (${s.cards})</button>${RARITY.map(R => `<button data-rar="${R.k}" aria-pressed="${F.rar === R.k}" style="--cc:${R.c}"><span class="dot"></span>${R.n} (${cnt(R.k)})</button>`).join("")}</div>
       <div class="rp-tools"><input id="rp-q" type="search" placeholder="Search name or ticker" aria-label="Search your collection" value="${esc(F.q)}" autocomplete="off"><select id="rp-st" aria-label="Filter by status"><option value="all">Held and sold</option><option value="held">Held</option><option value="sold">Sold</option></select><select id="rp-sort" aria-label="Sort cards"><option value="new">Newest</option><option value="rarity">Rarity</option><option value="alloc">Allocation</option></select>
@@ -614,6 +702,9 @@ V.rips = (root, r) => {
   const paint = () => { paintWallet(); (tab === "packs" ? packsView : tab === "collection" ? collectionView : historyView)(); };
   const refresh = () => { if (ov) { paintWallet(); return; } paint(); }; // don't repaint the page while a pack is opening
   subs.add(refresh); paint(); if (tab === "packs") warm(sel);
+  let alive = true;
+  const syncPx = async () => { await refreshPx(tab === "collection" ? heldMints() : []); if (!alive || ov) return; if (tab === "collection") paint(); else { paintWallet(); paintFund(); } };
+  syncPx(); const tm = tab === "packs" ? setInterval(() => { if (!document.hidden) syncPx(); }, 30000) : 0;
 
   const onClick = e => {
     const t = e.target, r = t.closest("[data-r]")?.dataset.r;
@@ -635,6 +726,6 @@ V.rips = (root, r) => {
   root.addEventListener("click", onClick);
   root.addEventListener("input", e => { if (e.target.id === "rp-q") { F.q = e.target.value; paintGrid(); } });
   root.addEventListener("change", e => { if (e.target.id === "rp-st") { F.st = e.target.value; paintGrid(); } if (e.target.id === "rp-sort") { F.sort = e.target.value; paintGrid(); } if (e.target.id === "rp-grp") { F.group = e.target.checked; paintGrid(); } });
-  return () => { subs.delete(refresh); closeOverlay(); closeModals(); };
+  return () => { alive = false; clearInterval(tm); subs.delete(refresh); closeOverlay(); closeModals(); };
 };
 })();

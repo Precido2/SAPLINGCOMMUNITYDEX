@@ -284,3 +284,36 @@ body.rp-lock{overflow:hidden}
 @keyframes rp-flare{0%{transform:scaleX(0);opacity:1}35%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1.3);opacity:0}}
 .rp-glowfloor{position:absolute;left:0;right:0;bottom:0;height:45%;z-index:4;pointer-events:none;background:radial-gradient(60% 100% at 50% 100%,var(--rc),transparent 70%);mix-blend-mode:screen;opacity:0;animation:rp-gf 2.3s ease-out forwards}
 @keyframes rp-gf{0%{opacity:0}20%{opacity:.7}100%{opacity:0}}
+
+/* ---- $RIPS funding flow (SOL -> $RIPS -> Pool House -> coins) ---- */
+.rp-hint{white-space:pre-line}.rp-ov[data-phase=reveal] .rp-hint{min-height:44px}
+.rp-bal .rp-usd{display:block;margin-top:1px}
+.rp-fund{margin:18px 0;padding:16px;border-radius:var(--r);background:var(--glass);border:1px solid var(--glass-b);box-shadow:var(--glass-hi),0 10px 30px rgba(4,7,28,.25)}
+.rp-fund-h{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}.rp-fund h2{margin:0;font-size:17px}.rp-fund-h p{margin:4px 0 0;font-size:13px;max-width:560px}
+.rp-px{display:flex;gap:8px;flex-wrap:wrap}.rp-px span{padding:5px 11px;border-radius:99px;background:rgba(255,255,255,.06);border:1px solid var(--rp-line);font-size:13px;color:var(--rp-mut)}.rp-px b{color:var(--text,#e9ecff)}.rp-px em{font-style:normal;font-size:11px;margin-left:6px;color:#f3dca0}
+.rp-fund-flow{list-style:none;margin:14px 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.rp-fund-flow li{position:relative;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.045);border:1px solid var(--rp-line)}
+.rp-fund-flow li:not(:last-child)::after{content:"→";position:absolute;right:-12px;top:50%;transform:translateY(-50%);z-index:2;width:12px;text-align:center;color:var(--rp-gold);font-size:14px}
+.rp-fund-flow b{display:block;font-size:12px;color:var(--rp-mut);font-weight:600;letter-spacing:.02em}.rp-fund-flow span{display:block;font-size:17px;font-weight:650;margin-top:3px;letter-spacing:-.01em}.rp-fund-flow small{display:block;margin-top:2px;font-size:11.5px;color:var(--rp-mut)}
+.rp-fund .rp-stats{margin:0}
+@media(max-width:760px){.rp-fund-flow{grid-template-columns:1fr 1fr}.rp-fund-flow li::after{display:none}}
+/* live process while a pack opens */
+.rp-proc{position:absolute;z-index:7;left:14px;top:62px;margin:0;padding:10px 12px;list-style:none;display:grid;gap:9px;width:min(300px,calc(100vw - 28px));border-radius:12px;background:rgba(10,15,44,.62);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:opacity .6s}
+.rp-proc.fade{opacity:0;pointer-events:none}
+.rp-proc li{display:flex;gap:10px;align-items:flex-start;opacity:.45;transition:opacity .3s}.rp-proc li[data-s]{opacity:1}
+.rp-proc b{display:block;font-size:13px}.rp-proc small{display:block;font-size:11.5px;color:var(--mut,#a3abd6)}
+.pc-dot{flex:none;box-sizing:border-box;width:16px;height:16px;margin-top:1px;border-radius:50%;border:2px solid rgba(255,255,255,.3);position:relative}
+.rp-proc li[data-s=run] .pc-dot{border-color:#ffd466;border-top-color:transparent;animation:rp-spin .7s linear infinite}
+.rp-proc li[data-s=done] .pc-dot{background:#3bb97a;border-color:#3bb97a}.rp-proc li[data-s=done] .pc-dot::after{content:"";position:absolute;left:3.5px;top:.5px;width:4px;height:8px;border:solid #06210f;border-width:0 2px 2px 0;transform:rotate(45deg)}
+@keyframes rp-spin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.rp-proc{right:14px;top:100px;width:auto}.rp-proc li{display:none}.rp-proc li.cur,.rp-proc li:last-child[data-s=done]{display:flex}}
+@media(prefers-reduced-motion:reduce){.rp-proc li[data-s=run] .pc-dot{animation:none}}
+/* receipt in the pull summary */
+.rp-rcpt{max-width:760px;margin:0 auto 22px;text-align:left;padding:14px 16px;border-radius:var(--r);background:rgba(10,15,44,.58);border:1px solid rgba(255,255,255,.14)}
+.rp-rcpt h3{margin:0 0 10px;font-size:15px}.rp-rcpt h3 small{font-weight:400;color:var(--mut,#a3abd6);margin-left:6px;font-size:11.5px;word-break:break-all}
+.rp-rflow{list-style:none;margin:0 0 12px;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.rp-rflow li{padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.06)}.rp-rflow b{display:block;font-size:13.5px}.rp-rflow small{display:block;color:var(--mut,#a3abd6);font-size:11px}
+.rp-rrows{list-style:none;margin:0;padding:0;font-size:13px}.rp-rrows li{display:grid;grid-template-columns:1.2fr 1fr 1.2fr 1fr;gap:8px;padding:6px 0;border-top:1px solid rgba(255,255,255,.07)}.rp-rrows li.hd{color:var(--mut,#a3abd6);font-size:11.5px;border-top:0}.rp-r-t small{display:block;color:var(--mut,#a3abd6);font-size:11px}
+.rp-rcpt .hint{margin:10px 0 0;text-align:left}
+@media(max-width:600px){.rp-rflow{grid-template-columns:1fr 1fr}.rp-rrows li{grid-template-columns:1fr 1fr 1fr}.rp-rrows li span:nth-child(4){display:none}}
+/* sell route */
+.rp-route{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid var(--rp-line);font-size:13.5px}.rp-route i{font-style:normal;color:var(--rp-gold)}.rp-route small{color:var(--rp-mut)}

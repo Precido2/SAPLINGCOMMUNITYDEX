@@ -21,7 +21,7 @@ A static, no-build trading terminal for coins launched on [Sapling](https://sapl
 | `#/transactions` | On-chain wallet history with balance-change details, plus swaps submitted from this app |
 | `#/compare/<m1>,<m2>` | Side-by-side metrics and a rebased performance chart |
 | `#/settings` | Slippage and priority-fee defaults, local data controls |
-| `#/rips`, `#/rips/collection`, `#/rips/history` | Sapling Rips: a demo-only collectible pack-opening game (see below) |
+| `#/rips`, `#/rips/collection`, `#/rips/history` | Sapling Rips: a demo-only collectible pack-opening game funded through $RIPS (see below) |
 
 Old `#<mint>` deep links still open the token page.
 
@@ -95,14 +95,30 @@ Independent community project, not affiliated with Sapling Technologies, the Zca
 
 ## Sapling Rips (demo only)
 
-`rips.js` (lazy-loaded) and `rips.css` add a trading-card style pack-opening game. **Everything is simulated**: pretend SOL, pretend purchases, no wallet connection, no signatures, no swaps and no network calls. The module never imports or calls the wallet, Jupiter or RPC code; it only reads the coin list the app already loaded (names, tickers, mints, logos) and falls back to original sample coins when that list is small.
+`rips.js` (lazy-loaded) and `rips.css` add a trading-card style pack-opening game built around our own coin, **$RIPS**. **Everything is simulated**: pretend SOL, pretend swaps, no wallet connection, no signatures and no on-chain transactions. The only network reads are public prices (SOL, $RIPS once it has a mint, and the pulled coins) through the app's existing Jupiter price helper; the module never imports or calls the wallet or RPC code. It also reads the coin list the app already loaded (names, tickers, mints, logos) and falls back to original sample coins when that list is small.
+
+### $RIPS pack economy
+
+Every pack runs the same flow, shown live while it opens, on the Packs page and in the receipt after each pull:
+
+1. **Pay SOL** for the pack (valued at the live SOL price).
+2. **Swap SOL to $RIPS** in that same transaction, at the $RIPS price.
+3. **Deposit the $RIPS into the Pool House**, the pool that funds the cards.
+4. **Pool House buys each card's coin with $RIPS** at that coin's live USD price, so each card records the coin units it received.
+
+Selling runs it backwards: each held coin is sold for $RIPS, and the $RIPS is swapped back to SOL, all at the latest prices.
+
+- **Price wiring**: `config.js` has `RIPS_MINT` (empty until launch) and `RIPS_SIM_USD`. While `RIPS_MINT` is empty, $RIPS uses `RIPS_SIM_USD` as a clearly labelled simulated price. Set `RIPS_MINT` to the real mint at launch and the page reads the live $RIPS price from Jupiter instead. SOL and the coin prices are read when a pack is opened (the open is cancelled, with nothing spent, if the SOL price can't be read).
+- **Card accounting**: the pack price is still split across the cards by rarity weight (integer micro-SOL, exact). Each card's share is converted SOL -> USD -> $RIPS -> coin units and stored (`usd`, `rips`, `qty`, `px`), and each pull stores the SOL and $RIPS prices it used plus a simulated signature. Older saves without these fields keep working and are valued at their allocation.
+- **Pool House stats** (this browser only): $RIPS bought by packs, $RIPS spent on coins, $RIPS sold back to SOL, and swaps simulated.
+- **Not modeled**: swap fees, slippage, price impact, and any real liquidity route between $RIPS and the coins.
 
 - **Packs**: Seed (0.02), Grove (0.05) and Golden Orchard (0.1) demo SOL, with 4, 5 and 6 cards. Per-card rarity odds are defined in `PACKS` in `rips.js` and displayed before opening.
 - **Randomness**: weighted picks use `crypto.getRandomValues`. A pull is generated once, the demo balance is charged and the result is saved before the animation starts, so rerenders, reloads and repeated clicks can't change or duplicate it. Tokens are unique inside a pack, and the pack price is split across the cards by rarity weight so allocations always sum to exactly the price (accounting is done in integer micro-SOL).
 - **EV and contents**: each pack shows a simulated EV (always 1.00x at pull time, because the whole price is allocated across the cards) and a "See cards inside" view with a sample card per rarity, odds, expected cards per pack, average allocation and every token that can appear. Each card opens by tearing a foil sleeve (a glowing crack runs across, the flap peels back, foil shards fly) before it flips, and Rare/Epic/Legendary pulls get a light pillar, shockwaves, a spinning emblem and (Epic and up) a letterbox, with Legendary adding a lens flare and gold glow.
 - **Cards**: five rarities (Common to Legendary) with distinct frames, finishes and artwork. Traits (momentum, volume, market class, ecosystem, finish, edition) are random collectible attributes, not market data. Logos come from Sapling's coin metadata; missing or broken logos fall back to a generated mascot.
 - **Pages**: Packs, My Collection (filter, search, sort, duplicate grouping, legendary vault, card details) and Pack history (reopen any past pull). Sharing draws a PNG in the browser; nothing is uploaded.
-- **Sell all (simulated)**: My Collection has a Sell all button that opens a confirmation listing every held token position with its estimated demo value and the total. Value = the card's allocation scaled by (latest price already loaded in the app / price saved when the card was pulled), capped at 5x; with no price on either side the allocation is used. Nothing is requested from the network, no wallet or swap code runs, and no real SOL moves. Sold cards stay in the collection with a Sold marker, the demo balance rises by the proceeds, and sales are logged on the history tab.
+- **Sell all (simulated)**: My Collection has a Sell all button that refreshes prices, then opens a confirmation listing every held token position with its estimated demo value, the $RIPS leg (coins -> $RIPS -> SOL) and the total. Value = coin units received x the coin's latest price / the latest SOL price, capped at 5x the allocation; cards with no coin price (sample coins, older saves) use the allocation. No wallet or swap code runs and no real SOL moves. 
 - **Artwork** (`/rips`): transparent pack photos (`packs/`), five rarity frames with a cut-out medallion hole and a card back (`frames/`), light effects used with `mix-blend-mode: screen` (`fx/`), and short charge-up / tear-open clips per pack (`video/`, silent, ~2.4 MB total). The opening plays the pack's charge clip, then its tear clip, and reveals the cards at the burst. If a video can't play, or reduced motion is on, it falls back to a CSS shake-and-flash; missing images fall back to the generated SVG art.
 - **Look**: uses the DEX's navy glass surfaces and Sapling green accents; cards, packs and the opening sequence carry the collectible styling.
 - **Storage**: `localStorage` key `dex.rips`. "Reset demo" clears it and restores the 1 SOL starting balance.
