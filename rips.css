@@ -217,7 +217,7 @@ body.rp-lock{overflow:hidden}
 /* hero + picker */
 .rp-pick{overflow:hidden}.rp-hero{min-height:min(470px,62vw + 110px)}
 .rp-herowrap{--ph:min(380px,66vw);position:relative;height:var(--ph);transform:none;filter:drop-shadow(0 0 44px color-mix(in srgb,var(--pa) 55%,transparent));animation:rp-bob 4.2s ease-in-out infinite}
-.rp-herowrap:hover{transform:none}.rp-herowrap .pk-hero{transition:opacity .25s}.rp-herowrap.playing{animation:none}.rp-herowrap.playing .pk-hero{opacity:0}
+.rp-herowrap:hover{transform:none}.rp-herowrap .pk-hero{transition:opacity .25s}.rp-herowrap.playing{animation:none}.rp-herowrap.playing .pk-photo{opacity:0}
 .rp-hv{position:absolute;left:50%;top:50%;height:calc(var(--ph) / .74);width:auto;aspect-ratio:1024/563;transform:translate(-50%,calc(-50% + 5%));mix-blend-mode:screen;display:none;pointer-events:none;
   -webkit-mask-image:radial-gradient(ellipse at center,#000 50%,transparent 74%);mask-image:radial-gradient(ellipse at center,#000 50%,transparent 74%)}.rp-hv.on{display:block}
 .rp-pk-art{width:40px;height:auto}.rp-pk-art img{display:block;width:100%;height:auto;filter:drop-shadow(0 4px 8px rgba(0,0,0,.5))}
@@ -232,8 +232,6 @@ body.rp-lock{overflow:hidden}
 .rp-sleeve i{position:absolute;inset:0;border-radius:5.5%/3.9%;background:var(--pimg) center/cover no-repeat,linear-gradient(160deg,var(--pa),var(--pb));box-shadow:inset 0 0 0 1px rgba(255,255,255,.3);transition:transform .6s cubic-bezier(.55,0,.85,.35),opacity .5s ease-in}
 .rp-sleeve i::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,255,255,.28),transparent 35%,rgba(0,0,0,.25))}
 .sl-top{clip-path:var(--zt);transform-origin:18% 27%}.sl-bot{clip-path:var(--zb);transform-origin:50% 100%}
-.rp-c.torn .sl-top{transform:translate(-42%,-130%) rotate(-28deg);opacity:0}
-.rp-c.torn .sl-bot{transform:translateY(26%) rotate(5deg) scale(.96);opacity:0;transition-delay:.08s}
 /* ---- inside-the-pack modal ---- */
 .rp-modal.inside{width:min(900px,100%)}
 .rp-in-row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
@@ -244,3 +242,45 @@ body.rp-lock{overflow:hidden}
 .rp-tok-l{width:22px;height:22px;border-radius:50%;overflow:hidden;display:block;background:#080d2a;flex:none}.rp-tok-l img,.rp-tok-l svg{width:100%;height:100%;display:block;object-fit:cover}
 @media(max-width:700px){.rp-in-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:460px){.rp-in-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---- v2 foil tear: glowing crack runs across, then the top flap peels back from the right and the rest drops away ---- */
+.sl-line{position:absolute;inset:0;width:100%;height:100%;overflow:visible;opacity:0;filter:drop-shadow(0 0 4px #fff) drop-shadow(0 0 10px var(--pa))}
+.sl-line path{fill:none;stroke:#fffbe6;stroke-width:2.6px;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1}
+.rp-c.torn .sl-line{animation:sl-lineshow .8s forwards}.rp-c.torn .sl-line path{animation:sl-draw .3s linear forwards}
+@keyframes sl-draw{to{stroke-dashoffset:0}}@keyframes sl-lineshow{0%{opacity:1}60%{opacity:1}100%{opacity:0}}
+.sl-top{transform-origin:100% 27%}.sl-bot{transform-origin:50% 100%}
+.rp-c.torn .sl-top{animation:sl-top .95s .26s cubic-bezier(.45,0,.7,.35) forwards}.rp-c.torn .sl-bot{animation:sl-bot .85s .34s cubic-bezier(.5,0,.8,.4) forwards}
+@keyframes sl-top{0%{transform:none}22%{transform:rotate(-7deg) translateY(-1%)}100%{transform:rotate(-96deg) translate(-4%,-26%);opacity:0}}
+@keyframes sl-bot{0%{transform:none}25%{transform:translateY(1.5%) rotate(.8deg)}100%{transform:translateY(34%) rotate(7deg) scale(.94);opacity:0}}
+.rp-shard{position:absolute;z-index:4;width:var(--s);height:var(--s);pointer-events:none;background:var(--pimg) center/cover,linear-gradient(135deg,var(--pa),var(--pb));opacity:0;animation:rp-shard .95s cubic-bezier(.2,.7,.4,1) forwards}
+@keyframes rp-shard{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--dx),calc(var(--dy) + 150px)) rotate(var(--r))}}
+@media(prefers-reduced-motion:reduce){.rp-c.torn .rp-sleeve{display:none}}
+/* ---- v2 pack look: foil glint, rim light, reflection, aura ---- */
+.pk-photo::after{content:"";position:absolute;inset:0;pointer-events:none;-webkit-mask:var(--pimg) center/100% 100% no-repeat;mask:var(--pimg) center/100% 100% no-repeat;mix-blend-mode:overlay;
+  background:linear-gradient(105deg,transparent 34%,rgba(255,255,255,.75) 47%,rgba(255,255,255,.18) 54%,transparent 62%) 170% 0/260% 100% no-repeat;animation:pk-glint 3.6s ease-in-out infinite}
+@keyframes pk-glint{0%,38%{background-position:170% 0}100%{background-position:-70% 0}}
+.pk-photo.hero{transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .16s,opacity .25s}
+@media(min-width:900px){.rp-herowrap .pk-photo,.rp-packwrap .pk-photo{-webkit-box-reflect:below -4px linear-gradient(transparent 66%,rgba(255,255,255,.18))}}
+.rp-packwrap::before{content:"";position:absolute;inset:-22%;z-index:-1;border-radius:50%;background:radial-gradient(closest-side,var(--pa),transparent 72%);filter:blur(22px);opacity:0;pointer-events:none}
+[data-phase=enter] .rp-packwrap::before{opacity:.22}
+[data-phase=charge] .rp-packwrap::before{animation:rp-aura 1.15s ease-in forwards}
+@keyframes rp-aura{from{opacity:.25;transform:scale(.9)}to{opacity:.95;transform:scale(1.4)}}
+.rp-herowrap::before{content:"";position:absolute;left:50%;bottom:-6%;width:70%;height:12%;transform:translateX(-50%);border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.55),transparent);filter:blur(6px);pointer-events:none}
+/* ---- v2 rare / epic / legendary reveal ---- */
+.rp-pillar{position:absolute;z-index:5;width:min(30vw,190px);height:150vh;transform:translate(-50%,-84%) scaleX(.1);background:linear-gradient(90deg,transparent,var(--rc),#fff 50%,var(--rc),transparent);mix-blend-mode:screen;opacity:0;filter:blur(7px);pointer-events:none;animation:rp-pil 1.2s ease-out forwards}
+@keyframes rp-pil{0%{opacity:0;transform:translate(-50%,-84%) scaleX(.1)}22%{opacity:.9;transform:translate(-50%,-84%) scaleX(1)}100%{opacity:0;transform:translate(-50%,-84%) scaleX(1.7)}}
+.rp-shock{position:absolute;z-index:5;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;border:3px solid var(--rc);box-shadow:0 0 26px var(--rc),inset 0 0 26px var(--rc);opacity:0;pointer-events:none;animation:rp-shock 1.2s cubic-bezier(.1,.6,.3,1) forwards}
+@keyframes rp-shock{0%{opacity:.95;transform:scale(.4)}100%{opacity:0;transform:scale(24)}}
+.rp-emblem{position:absolute;z-index:9;width:150px;height:150px;display:grid;place-items:center;color:var(--rc);pointer-events:none;transform:translate(-50%,-50%);animation:rp-emb 2.4s cubic-bezier(.2,1.2,.4,1) forwards}
+.rp-emblem svg{position:relative;width:70px;height:70px;filter:drop-shadow(0 0 12px var(--rc)) drop-shadow(0 0 32px var(--rc))}
+.rp-emblem b{position:absolute;top:100%;margin-top:-4px;font-size:13px;letter-spacing:.32em;text-transform:uppercase;white-space:nowrap;text-shadow:0 0 14px var(--rc)}
+.rp-halo{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent,var(--rc),transparent 38%,var(--rc),transparent 78%);-webkit-mask:radial-gradient(farthest-side,transparent 72%,#000 75%);mask:radial-gradient(farthest-side,transparent 72%,#000 75%);animation:rc-spin 2.2s linear infinite}
+.rp-halo.h2{inset:16px;opacity:.7;animation-direction:reverse;animation-duration:3s}
+@keyframes rp-emb{0%{opacity:0;transform:translate(-50%,-50%) scale(.15) rotate(-60deg)}13%{opacity:1;transform:translate(-50%,-50%) scale(1.25) rotate(8deg)}22%{transform:translate(-50%,-50%) scale(1) rotate(0)}82%{opacity:1}100%{opacity:0;transform:translate(-50%,-66%) scale(.85)}}
+.rp-bar{position:absolute;left:0;right:0;height:0;background:#000;z-index:8;pointer-events:none}.rp-bar.t{top:0;animation:rp-bar 2.3s ease both}.rp-bar.b{bottom:0;animation:rp-bar 2.3s ease both}
+@keyframes rp-bar{0%{height:0}14%{height:8vh}84%{height:8vh}100%{height:0}}
+.rp-ov.cine .rp-deck{transform:scale(1.08);transition:transform 1.8s ease-out}.rp-deck{transition:transform .8s ease}
+.rp-flare{position:absolute;left:0;right:0;height:3px;margin-top:-1px;z-index:6;pointer-events:none;background:linear-gradient(90deg,transparent,#fff 30%,var(--rc) 50%,#fff 70%,transparent);filter:blur(1px) drop-shadow(0 0 18px var(--rc));transform:scaleX(0);animation:rp-flare 1.3s ease-out forwards}
+@keyframes rp-flare{0%{transform:scaleX(0);opacity:1}35%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1.3);opacity:0}}
+.rp-glowfloor{position:absolute;left:0;right:0;bottom:0;height:45%;z-index:4;pointer-events:none;background:radial-gradient(60% 100% at 50% 100%,var(--rc),transparent 70%);mix-blend-mode:screen;opacity:0;animation:rp-gf 2.3s ease-out forwards}
+@keyframes rp-gf{0%{opacity:0}20%{opacity:.7}100%{opacity:0}}

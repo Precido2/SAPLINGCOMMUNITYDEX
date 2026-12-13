@@ -115,36 +115,67 @@ const better = (a, b) => RI[b.rarity] - RI[a.rarity] || b.alloc - a.alloc || b.t
 
 // ---------- sound (WebAudio synth, no assets) ----------
 const Snd = (() => {
-  let ctx = null; const N = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568];
-  const ac = () => { if (S.muted) return null; try { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === "suspended") ctx.resume(); return ctx; } catch { return null; } };
-  const tone = (f, d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0), os = c.createOscillator(), g = c.createGain();
-    os.type = o.type || "sine"; os.frequency.setValueAtTime(f, t); if (o.to) os.frequency.exponentialRampToValueAtTime(o.to, t + d);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.v || 0.12, t + (o.a || 0.01)); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-    os.connect(g).connect(c.destination); os.start(t); os.stop(t + d + 0.05); };
-  const noise = (d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0), n = Math.floor(c.sampleRate * d), b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0);
-    for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * (1 - i / n);
-    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; f.type = o.type || "highpass"; f.frequency.setValueAtTime(o.f || 1800, t);
-    if (o.to) f.frequency.exponentialRampToValueAtTime(o.to, t + d); g.gain.value = o.v || 0.2; s.connect(f).connect(g).connect(c.destination); s.start(t); };
-  return {
+  let ctx = null, master = null, rev = null, nb = null; const N = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568], PENT = [0, 2, 4, 7, 9];
+  const ir = (c, sec, pw) => { const n = Math.floor(c.sampleRate * sec), b = c.createBuffer(2, n, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const a = b.getChannelData(ch); for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, pw); } return b; };
+  const ac = () => { if (S.muted) return null;
+    try { if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = .9; const cp = ctx.createDynamicsCompressor(); master.connect(cp); cp.connect(ctx.destination);
+        rev = ctx.createConvolver(); rev.buffer = ir(ctx, 2.2, 2.4); const rg = ctx.createGain(); rg.gain.value = .6; rev.connect(rg); rg.connect(master); }
+      if (ctx.state === "suspended") ctx.resume(); return ctx; } catch { return null; } };
+  const out = (node, send = .15) => { node.connect(master); if (send) { const g = ctx.createGain(); g.gain.value = send; node.connect(g); g.connect(rev); } };
+  const pan = (c, v) => { if (!v || !c.createStereoPanner) return null; const p = c.createStereoPanner(); p.pan.value = v; return p; };
+  // o: at (delay s), type, v (peak gain), a (attack s), to (end freq), lp/lpTo (low-pass sweep), send (reverb amount), pan
+  const tone = (f, d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0), os = c.createOscillator(), g = c.createGain(); let n = os;
+    os.type = o.type || "sine"; os.frequency.setValueAtTime(f, t); if (o.to) os.frequency.exponentialRampToValueAtTime(o.to, t + d); if (o.detune && os.detune) os.detune.value = o.detune;
+    if (o.lp) { const lf = c.createBiquadFilter(); lf.type = "lowpass"; lf.frequency.setValueAtTime(o.lp, t); if (o.lpTo) lf.frequency.exponentialRampToValueAtTime(o.lpTo, t + d); n.connect(lf); n = lf; }
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.v || .12, t + (o.a || .01)); g.gain.exponentialRampToValueAtTime(0.0001, t + d); n.connect(g);
+    const p = pan(c, o.pan); if (p) { g.connect(p); out(p, o.send); } else out(g, o.send); os.start(t); os.stop(t + d + .05); };
+  // o: at, type (filter), f, to, q, v, a, swell (true = fade in instead of out), send, pan
+  const noise = (d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0);
+    if (!nb) { const n = c.sampleRate * 2; nb = c.createBuffer(1, n, c.sampleRate); const a = nb.getChannelData(0); for (let i = 0; i < n; i++) a[i] = Math.random() * 2 - 1; }
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = nb; f.type = o.type || "highpass"; f.Q.value = o.q || 1; f.frequency.setValueAtTime(o.f || 1800, t); if (o.to) f.frequency.exponentialRampToValueAtTime(o.to, t + d);
+    const v = o.v || .2; g.gain.setValueAtTime(0.0001, t);
+    if (o.swell) { g.gain.exponentialRampToValueAtTime(v, t + d * .9); g.gain.exponentialRampToValueAtTime(0.0001, t + d); } else { g.gain.exponentialRampToValueAtTime(v, t + (o.a || .002)); g.gain.exponentialRampToValueAtTime(0.0001, t + d); }
+    s.connect(f); f.connect(g); const p = pan(c, o.pan); if (p) { g.connect(p); out(p, o.send); } else out(g, o.send); s.start(t, Math.random() * 1.4); s.stop(t + d + .05); };
+  const sparkle = (n, t0, span, v = .035, oct = 2) => { for (let i = 0; i < n; i++) tone(N[PENT[i % 5] % 6] * oct * (i % 3 ? 1 : 2), .45, { at: t0 + Math.random() * span, v: v * (.6 + Math.random() * .8), pan: Math.random() * 1.6 - .8, send: .7 }); };
+  const pad = (freqs, d, v, o = {}) => freqs.forEach((f, i) => { tone(f, d, { type: "sine", v, a: o.a || .2, lp: o.lp || 3000, send: o.send ?? .6, at: o.at || 0, detune: (i % 2 ? 1 : -1) * 7 }); tone(f * 1.002, d, { type: "triangle", v: v * .6, a: o.a || .2, lp: o.lp || 3000, send: o.send ?? .6, at: o.at || 0 }); });
+  const safe = f => (...a) => { try { return f(...a); } catch (e) { console.warn("sound", e); } };
+  const api = {
     unlock: ac,
-    whoosh: () => noise(.5, { type: "bandpass", f: 300, to: 2400, v: .14 }),
-    charge: () => { tone(90, 1, { to: 380, type: "sawtooth", v: .05, a: .4 }); noise(1, { type: "lowpass", f: 200, to: 900, v: .08 }); },
-    rip: () => { for (let i = 0; i < 14; i++) noise(.03 + Math.random() * .03, { at: i * .035 + Math.random() * .02, f: 2500 + Math.random() * 5000, v: .1 + Math.random() * .16 }); noise(.55, { type: "bandpass", f: 1200, to: 7000, v: .16 }); tone(140, .35, { to: 50, type: "sawtooth", v: .06 }); },
-    burst: () => { const c = ac(); if (!c) return; tone(90, .9, { to: 28, v: .38, a: .005 }); tone(180, .5, { to: 60, type: "triangle", v: .16 }); noise(.7, { type: "bandpass", f: 500, to: 9000, v: .3 }); noise(.25, { f: 6000, v: .22 });
-      [0, 2, 4, 5, 7, 9, 11].forEach((k, i) => tone(523.25 * Math.pow(2, k / 12 + (i > 3 ? 1 : 0)), .55, { at: .08 + i * .055, type: "triangle", v: .07 })); tone(2093, .9, { at: .45, v: .05 });
-      try { const n = Math.floor(c.sampleRate * 1.1), b = c.createBuffer(1, n, c.sampleRate), a = b.getChannelData(0); for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.5);
-        const cv = c.createConvolver(), g = c.createGain(); cv.buffer = b; g.gain.value = .35; const o = c.createOscillator(), og = c.createGain(); o.type = "sine"; o.frequency.value = 880; og.gain.setValueAtTime(.0001, c.currentTime); og.gain.exponentialRampToValueAtTime(.12, c.currentTime + .01); og.gain.exponentialRampToValueAtTime(.0001, c.currentTime + .4); o.connect(og); og.connect(cv).connect(g).connect(c.destination); og.connect(c.destination); o.start(); o.stop(c.currentTime + .45); } catch {} },
-    flip: () => tone(900, .06, { type: "triangle", v: .06 }),
-    tear: () => { for (let i = 0; i < 9; i++) noise(.025 + Math.random() * .03, { at: i * .03 + Math.random() * .015, f: 2200 + Math.random() * 5500, v: .12 + Math.random() * .16 }); noise(.32, { type: "bandpass", f: 900, to: 6500, v: .18 }); tone(120, .22, { to: 55, type: "triangle", v: .1 }); },
+    whoosh: () => { noise(.55, { type: "bandpass", f: 220, to: 3600, q: .9, v: .2, swell: true, send: .35 }); tone(160, .45, { to: 720, v: .05, send: .3 }); },
+    // charge: rising synth swell, accelerating heartbeat, shimmer and crackles that get denser as the foil cracks
+    charge: () => {
+      tone(70, 1.15, { to: 310, type: "sawtooth", v: .07, a: .5, lp: 300, lpTo: 3200, send: .25 }); tone(140, 1.15, { to: 620, type: "square", v: .02, a: .6, lp: 400, lpTo: 4000, send: .2 });
+      [0, .3, .54, .74, .9, 1.03].forEach((t, i) => { tone(64, .22, { at: t, to: 36, v: .4 + i * .04, send: .1 }); noise(.08, { at: t, type: "lowpass", f: 400, v: .2 }); });
+      noise(1.15, { type: "highpass", f: 2500, to: 10000, v: .07, swell: true, send: .5 });
+      for (let i = 0; i < 22; i++) noise(.02 + Math.random() * .03, { at: .15 + Math.pow(i / 22, .65) * .95, type: "bandpass", f: 3000 + Math.random() * 6000, q: 2, v: .08 + Math.random() * .12, pan: Math.random() * 1.4 - .7 });
+    },
+    // pack tear: sharp snap, ripping foil grains, low thump
+    rip: () => { noise(.05, { f: 5000, v: .5 }); for (let i = 0; i < 18; i++) noise(.025 + Math.random() * .035, { at: .01 + i * .03 + Math.random() * .015, f: 2200 + Math.random() * 6500, v: .12 + Math.random() * .2, pan: Math.random() - .5 });
+      noise(.6, { type: "bandpass", f: 1400, to: 8000, q: .8, v: .16, swell: true, send: .3 }); tone(140, .35, { to: 46, type: "sawtooth", v: .12, lp: 600, send: .1 }); },
+    // pack burst: sub boom, impact, air blast, sustained choir-like chord, sparkle shower, big reverb
+    burst: () => {
+      tone(68, 1.5, { to: 24, v: .6, a: .004, send: .2 }); tone(150, .7, { to: 48, type: "triangle", v: .3 }); noise(.95, { type: "lowpass", f: 3200, to: 160, v: .45, send: .35 });
+      noise(.07, { f: 4500, v: .6, send: .2 }); noise(.9, { type: "bandpass", f: 350, to: 13000, q: .7, v: .34, send: .55 });
+      pad([261.63, 329.63, 392, 523.25, 783.99], 2, .05, { a: .3, at: .06 }); pad([130.81], 2.2, .09, { a: .15, lp: 900, send: .3 });
+      sparkle(16, .1, 1.2, .04, 2);
+    },
+    flip: () => { noise(.12, { type: "bandpass", f: 1500, to: 4200, v: .09, swell: true }); tone(980, .06, { type: "triangle", v: .05 }); },
+    // card foil tear: line unzips left to right with a rising pitch, then a pop and flap flutter
+    tear: () => { for (let i = 0; i < 16; i++) noise(.022 + Math.random() * .025, { at: i * .02 + Math.random() * .008, type: "bandpass", f: 1800 + i * 260 + Math.random() * 900, q: 1.6, v: .15 + Math.random() * .15, pan: -.6 + i * .08 });
+      noise(.34, { type: "bandpass", f: 900, to: 5200, q: .9, v: .12, swell: true }); noise(.04, { at: .33, f: 5200, v: .4 }); noise(.3, { at: .36, type: "bandpass", f: 700, to: 300, v: .1, send: .2 }); tone(120, .2, { at: .33, to: 55, v: .14 }); },
     reveal(ri) {
-      if (ri === 0) return tone(N[0], .25, { v: .08 });
-      if (ri === 1) { tone(N[0], .22, { v: .09 }); return tone(N[1], .3, { at: .08, v: .09 }); }
-      if (ri === 2) return [0, 1, 2].forEach(i => tone(N[i], .35, { at: i * .08, type: "triangle", v: .11 }));
-      if (ri === 3) { tone(110, .7, { to: 55, v: .2 }); noise(.5, { f: 4000, v: .08 }); return [0, 1, 2, 3].forEach(i => tone(N[i], .5, { at: .05 + i * .07, type: "triangle", v: .12 })); }
-      tone(80, 1.2, { to: 40, v: .28 }); noise(.9, { f: 3000, to: 7000, v: .1 });
-      [0, 1, 2, 3, 4].forEach(i => tone(N[i], 1.8, { at: i * .06, type: "triangle", v: .1 })); [3, 4, 5, 4, 5].forEach((k, i) => tone(N[k] * 2, .4, { at: .5 + i * .09, v: .05 }));
+      if (ri === 0) { tone(N[0], .3, { v: .08, send: .3 }); return; }
+      if (ri === 1) { tone(N[0], .28, { v: .09, send: .4 }); tone(N[1], .4, { at: .08, v: .09, send: .5 }); sparkle(3, .1, .3, .03); return; }
+      if (ri === 2) { noise(.3, { type: "highpass", f: 3000, to: 9000, v: .12, swell: true, send: .4 }); [0, 1, 2, 3].forEach(i => tone(N[i], .8, { at: .2 + i * .075, type: "triangle", v: .1, send: .6, pan: (i - 1.5) * .3 })); pad([392, 523.25, 659.25], 1.2, .035, { at: .25 }); sparkle(6, .35, .6, .035); return; }
+      if (ri === 3) { noise(.05, { f: 6000, v: .5 }); noise(.07, { at: .13, f: 5000, v: .4 }); tone(98, 1.2, { to: 34, v: .42, send: .2 }); noise(1, { type: "lowpass", f: 500, to: 120, v: .35, send: .4 });
+        pad([196, 233.08, 293.66, 392, 466.16], 1.8, .045, { at: .1, a: .12 }); [0, 1, 2, 3, 4].forEach(i => tone(N[i] * 1.0, .7, { at: .18 + i * .06, type: "sawtooth", v: .035, lp: 3500, send: .7 })); sparkle(10, .3, .9, .04); return; }
+      noise(.5, { type: "highpass", f: 4000, to: 12000, v: .3, swell: true, send: .5 }); tone(58, 2, { to: 20, v: .65, a: .006, send: .25 }); noise(1.2, { type: "lowpass", f: 3000, to: 140, v: .5, send: .4 });
+      pad([130.81, 196, 261.63, 329.63, 392, 523.25], 2.8, .06, { at: .04, a: .1, lp: 2400 }); [0, 1, 2, 3, 4].forEach(i => tone(130.81 * [1, 1.5, 2, 2.52, 3][i], 2.4, { at: .02 + i * .015, type: "sawtooth", v: .035, a: .06, lp: 1800, lpTo: 900, send: .5 }));
+      [N[3], N[4], N[5], N[3] * 2].forEach((f, i) => tone(f, 2.2, { at: .35 + i * .12, v: .06, send: .8 })); sparkle(26, .3, 2.2, .045, 2);
     }
   };
+  Object.keys(api).forEach(k => { api[k] = safe(api[k]); });
+  return api;
 })();
 
 // ---------- artwork ----------
@@ -237,11 +268,12 @@ function packArt(p) {
   <text x="110" y="234" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="600" font-size="10.5" fill="${p.id === "seed" ? "#2b5a3d" : "#fff"}" fill-opacity=".9">${p.cards} CARDS · DEMO PACK</text>${gems}
   <rect x="76" y="280" width="68" height="20" rx="10" fill="#04100a" fill-opacity=".7"/><text x="110" y="294" text-anchor="middle" font-family="Geist,system-ui,sans-serif" font-weight="700" font-size="12" fill="#fff">${p.price} SOL</text></svg>`;
 }
-const tornPoly = (() => { const z = Array.from({ length: 27 }, (_, k) => [100 - k * 100 / 26, 27 + (k % 2 ? 2.4 : -2.4) + Math.sin(k * 12.9898) * 1.2]), f = q => `${q[0].toFixed(1)}% ${q[1].toFixed(1)}%`;
-  return { top: `polygon(0 0,100% 0,${z.map(f).join(",")})`, bot: `polygon(${z.slice().reverse().map(f).join(",")},100% 100%,0 100%)` }; })();
+const ZZ = Array.from({ length: 27 }, (_, k) => [100 - k * 100 / 26, 27 + (k % 2 ? 2.4 : -2.4) + Math.sin(k * 12.9898) * 1.2]), zf = q => `${q[0].toFixed(1)}% ${q[1].toFixed(1)}%`;
+const tornPoly = { top: `polygon(0 0,100% 0,${ZZ.map(zf).join(",")})`, bot: `polygon(${ZZ.slice().reverse().map(zf).join(",")},100% 100%,0 100%)` };
+const tornPath = "M" + ZZ.map(q => `${q[0].toFixed(1)},${(q[1] * 1.4).toFixed(1)}`).join(" L"); // the same jagged line as an SVG path in a 100x140 box
 const CRACKS = ["M110,54 L96,80 L118,104 L92,132 L112,160 L100,190", "M110,54 L128,76 L112,98 L140,122 L124,150", "M16,54 L52,60 L70,50 L108,58 L150,50 L204,56", "M96,80 L60,92 L44,120", "M140,122 L176,134 L190,162"];
 const packImg = (p, cls = "") => `<img class="pk-img ${cls}" src="${p.img}" alt="" draggable="false" data-pk="${p.id}">`;
-const packPhoto = p => `<div class="pk-photo">${packImg(p)}<svg class="pk-cracks" viewBox="0 0 220 320" preserveAspectRatio="none" aria-hidden="true">${CRACKS.map((d, i) => `<path d="${d}" pathLength="1" style="--i:${i}"/>`).join("")}</svg></div>`;
+const packPhoto = p => `<div class="pk-photo" style="--pimg:url(${p.img})">${packImg(p)}<svg class="pk-cracks" viewBox="0 0 220 320" preserveAspectRatio="none" aria-hidden="true">${CRACKS.map((d, i) => `<path d="${d}" pathLength="1" style="--i:${i}"/>`).join("")}</svg></div>`;
 // Videos are fetched ahead for the selected pack so the opening starts instantly; reused when the overlay opens.
 const VC = new Map();
 function vid(url, cls) { let v = VC.get(url); if (v) VC.delete(url); else { v = document.createElement("video"); v.src = url; }
@@ -404,7 +436,7 @@ function openPull(pull, mode) {
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", fresh ? "Opening " + pack.name : "Pack results"); el.style.setProperty("--pa", pack.a); el.style.setProperty("--pb", pack.b);
   el.innerHTML = `<canvas class="rp-fx" aria-hidden="true"></canvas><div class="rp-flash" aria-hidden="true"></div>
     <i class="rp-dust" aria-hidden="true"></i><div class="rp-top"><span class="rp-demo-tag">Demo · simulated SOL · nothing is bought</span><span class="rp-ctl"><button class="btn sm" data-o="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm rp-skip" data-o="skip">Skip</button><button class="btn sm" data-o="close" aria-label="Close" hidden>Close</button></span></div>
-    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck" style="--pimg:url(${pack.img});--zt:${tornPoly.top};--zb:${tornPoly.bot}">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div><div class="rp-sleeve" aria-hidden="true"><i class="sl-bot"></i><i class="sl-top"></i></div></div>`).join("") : ""}</div></div>
+    <div class="rp-arena"><i class="rp-beam" aria-hidden="true"></i><div class="rp-vstage" aria-hidden="true"></div><div class="rp-packwrap">${fresh ? packPhoto(pack) : ""}</div><div class="rp-deck" style="--pimg:url(${pack.img});--zt:${tornPoly.top};--zb:${tornPoly.bot}">${fresh ? cards.map((c, i) => `<div class="rp-c" data-i="${i}" data-rar="${c.rarity}" style="--d:${Math.min(i, 3)};--i:${i};z-index:${40 - i};--rc:${RARITY[RI[c.rarity]].c}"><div class="rp-flip"><div class="rp-back"><svg viewBox="0 0 32 32" aria-hidden="true" style="color:${pack.a}">${SPROUT}</svg></div><div class="rp-face">${cardHTML(c)}</div></div><div class="rp-sleeve" aria-hidden="true"><i class="sl-bot"></i><i class="sl-top"></i><svg class="sl-line" viewBox="0 0 100 140" preserveAspectRatio="none"><path d="${tornPath}" pathLength="1"/></svg></div></div>`).join("") : ""}</div></div>
     <p class="rp-hint" aria-live="polite"></p><div class="rp-tray"></div><div class="rp-sum" hidden></div>`;
   document.body.append(el); document.body.classList.add("rp-lock");
   const fx = makeFx($(".rp-fx", el)), ctl = ov = { el, fx, dead: false, phase: el.dataset.phase, idx: 0, flipped: false, pull, pack, cards, next, skip, closeNow: closeOverlay };
@@ -419,6 +451,15 @@ function openPull(pull, mode) {
     for (let b = 0; b < n; b++) { let px = x + (rnd() - .5) * innerWidth * .7, py = 0, d = `M${px.toFixed(0)},0`; const steps = 7; for (let k = 1; k <= steps; k++) { px += (x - px) / (steps - k + 1) + (rnd() - .5) * 60; py = y * k / steps; d += ` L${px.toFixed(0)},${py.toFixed(0)}`; } h += `<path d="${d}"/>`; }
     sv.innerHTML = h; el.append(sv); setTimeout(() => sv.remove(), 520);
   }
+  function cinema(ri, node, x, y, R) {
+    const mk = (cls, css = "", html = "", ttl = 2000) => { const d = document.createElement("div"); d.className = cls; if (css) d.style.cssText = css; if (html) d.innerHTML = html; el.append(d); if (ttl) setTimeout(() => d.remove(), ttl); return d; }, col = `--rc:${R.c};`;
+    const ch = node.getBoundingClientRect().height;
+    mk("rp-pillar", `${col}left:${x}px;top:${y}px`, "", 1400);
+    for (let i = 0; i < (ri === 2 ? 2 : 3); i++) mk("rp-shock", `${col}left:${x}px;top:${y}px;animation-delay:${i * .17}s`, "", 1800);
+    mk("rp-emblem", `${col}left:${x}px;top:${Math.max(96, y - ch * .66)}px`, `<span class="rp-halo"></span><span class="rp-halo h2"></span><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${GEM[ri]}</svg><b>${R.n}</b>`, 2400);
+    if (ri >= 3) { el.classList.add("cine"); mk("rp-bar t", "", "", 2400); mk("rp-bar b", "", "", 2400); setTimeout(() => el.classList.remove("cine"), 2300); fx.burst(x, y, R.c, 70, { sp: 12, g: .05 }); }
+    if (ri === 4) { mk("rp-flare", `${col}top:${y}px`, "", 1500); mk("rp-glowfloor", `${col}`, "", 2400); }
+  }
   function celebrate(c, node) {
     if (ctl.dead) return; const ri = RI[c.rarity], R = RARITY[ri], [x, y] = center(node); Snd.reveal(ri); el.dataset.hit = ri;
     fx.burst(x, y, R.c, [14, 28, 50, 90, 130][ri], { sp: [4, 5, 6.5, 8, 10][ri] });
@@ -427,13 +468,17 @@ function openPull(pull, mode) {
     if (ri >= 2) flash(R.c, [0, 0, .28, .5, .9][ri]);
     if (ri >= 3) shake(ri === 4 ? 650 : 350);
     if (ri === 4) { fx.confetti(["#ffd466", "#fff4c4", "#ffb020", "#3bb97a", "#ffffff"]); $(".rp-arena", el).classList.add("legend"); }
-    if (ri >= 2) { const b = document.createElement("div"); b.className = "rp-banner"; b.style.setProperty("--rc", R.c); b.textContent = ["", "", "Rare pull", "Epic pull", "Legendary pull!"][ri]; el.append(b); setTimeout(() => b.remove(), 1700); }
+    if (ri >= 2) cinema(ri, node, x, y, R);
   }
   function next() {
     if (ctl.dead || ctl.phase !== "reveal") return; const c = cards[ctl.idx]; if (!c) return; const node = $(`.rp-c[data-i="${ctl.idx}"]`, el);
     if (!ctl.flipped) {
-      ctl.flipped = true; const gap = reduced() ? 0 : 330, [cx, cy] = center(node); ctl.lock = performance.now() + gap + 650; Snd.tear(); node.classList.add("torn");
-      const r = node.getBoundingClientRect(); fx.burst(cx, r.top + r.height * .27, "#ffffff", 22, { sp: 5, up: 2 }); fx.burst(cx, r.top + r.height * .27, pack.a, 24, { sp: 6, up: 2 });
+      ctl.flipped = true; const gap = reduced() ? 0 : 560; ctl.lock = performance.now() + gap + 650; Snd.tear(); node.classList.add("torn");
+      const r = node.getBoundingClientRect(), ty = r.top + r.height * .27;
+      for (let k = 0; k <= 6; k++) setTimeout(() => { if (ctl.dead) return; fx.burst(r.left + r.width * (k / 6), ty, k % 2 ? "#fff4c4" : pack.a, 7, { sp: 3.5, up: 1.6, g: .09 }); }, k * 48);
+      if (!reduced()) for (let k = 0; k < 10; k++) { const sh = document.createElement("i"); sh.className = "rp-shard"; const a = -Math.PI / 2 + (rnd() - .5) * 2.4, d = 70 + rnd() * 190;
+        sh.style.cssText = `left:${6 + rnd() * 88}%;top:27%;--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d - 30).toFixed(0)}px;--r:${((rnd() - .5) * 760).toFixed(0)}deg;--s:${(9 + rnd() * 24).toFixed(0)}px;animation-delay:${(.3 + rnd() * .12).toFixed(2)}s;clip-path:polygon(${(rnd() * 30).toFixed(0)}% 0,100% ${(rnd() * 40).toFixed(0)}%,${(60 + rnd() * 40).toFixed(0)}% 100%,0 ${(50 + rnd() * 50).toFixed(0)}%)`;
+        node.append(sh); setTimeout(() => sh.remove(), 1500); }
       setTimeout(() => { if (ctl.dead) return; node.classList.add("on"); Snd.flip(); setTimeout(() => celebrate(c, node), reduced() ? 0 : 340 * T); }, gap);
       hint(ctl.idx < n - 1 ? "Tap for the next card" : "Tap to see your full pull"); return;
     }
@@ -496,10 +541,11 @@ document.addEventListener("keydown", e => {
 });
 // Holographic tilt follows the pointer. Registered once; it only sets CSS variables.
 document.addEventListener("pointermove", e => {
-  if (reduced() || e.pointerType === "pen") return; const rc = e.target.closest?.(".rc"); if (!rc) return; const r = rc.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, s = rc.style;
+  if (reduced() || e.pointerType === "pen") return; const rc = e.target.closest?.(".rc");
+  if (!rc) { const hp = e.target.closest?.(".rp-hero"), ph = hp && hp.querySelector(".pk-photo.hero"); if (ph) { const r = hp.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; ph.style.setProperty("--rx", ((.5 - y) * 14).toFixed(1) + "deg"); ph.style.setProperty("--ry", ((x - .5) * 22).toFixed(1) + "deg"); } return; } const r = rc.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, s = rc.style;
   s.setProperty("--mx", (x * 100).toFixed(1) + "%"); s.setProperty("--my", (y * 100).toFixed(1) + "%"); s.setProperty("--rx", ((.5 - y) * 14).toFixed(1) + "deg"); s.setProperty("--ry", ((x - .5) * 16).toFixed(1) + "deg");
 });
-document.addEventListener("pointerout", e => { const rc = e.target.closest?.(".rc"); if (rc && !rc.contains(e.relatedTarget)) ["--rx", "--ry"].forEach(k => rc.style.removeProperty(k)); });
+document.addEventListener("pointerout", e => { const hp = e.target.closest?.(".rp-hero"); if (hp && !hp.contains(e.relatedTarget)) { const ph = hp.querySelector(".pk-photo.hero"); ph?.style.removeProperty("--rx"); ph?.style.removeProperty("--ry"); } const rc = e.target.closest?.(".rc"); if (rc && !rc.contains(e.relatedTarget)) ["--rx", "--ry"].forEach(k => rc.style.removeProperty(k)); });
 
 // ---------- views ----------
 const walletHTML = () => `<div class="rp-wal"><div class="rp-bal" title="Simulated balance. No real funds."><span>Demo balance</span><b>${sol(S.bal)} <small>SOL</small></b></div>
@@ -524,7 +570,7 @@ V.rips = (root, r) => {
     const odds = RARITY.map((R, i) => `<li style="--rc:${R.c}"><span class="o-n">${gem(i)}${R.n}</span><span class="o-b"><i style="width:${Math.max(2, p.odds[R.k])}%"></i></span><span class="o-v">${pct(p.odds[R.k])}%</span></li>`).join("");
     const parts = Array.from({ length: 16 }, () => `<i style="--x:${rint(100)}%;--s:${3 + rint(7)}px;--d:${7 + rint(9)}s;--l:-${rint(14)}s"></i>`).join("");
     body.innerHTML = `${statStrip([["Packs ripped", s.packs, "in this browser"], ["Demo SOL spent", sol(s.spent), "simulated"], ["Tokens discovered", s.tokens, s.cards + " cards"], ["Legendary cards", s.leg, ""]])}
-    <section class="rp-pick" style="--pa:${p.a};--pb:${p.b}"><div class="rp-hero"><div class="rp-parts" aria-hidden="true">${parts}</div><div class="rp-herowrap" id="rp-hero">${packImg(p, "pk-hero")}<video class="rp-vid rp-hv" muted playsinline preload="none" aria-hidden="true" tabindex="-1" data-src="${p.open}"></video></div><button class="btn sm rp-prev" data-r="prev">Preview opening</button></div>
+    <section class="rp-pick" style="--pa:${p.a};--pb:${p.b}"><div class="rp-hero"><div class="rp-parts" aria-hidden="true">${parts}</div><div class="rp-herowrap" id="rp-hero"><div class="pk-photo hero" style="--pimg:url(${p.img})">${packImg(p, "pk-hero")}</div><video class="rp-vid rp-hv" muted playsinline preload="none" aria-hidden="true" tabindex="-1" data-src="${p.open}"></video></div><button class="btn sm rp-prev" data-r="prev">Preview opening</button></div>
       <div class="rp-detail"><div><h2>${esc(p.name)}</h2><p class="muted">${esc(p.desc)}</p></div>
         <div class="rp-facts"><span><b>${p.price}</b> SOL (demo)</span><span><b>${n}</b> cards inside</span><span title="Simulated. The whole pack price is always split across the cards you pull, so value at pull time equals the price. What a card is worth later depends on price moves nobody can predict.">Simulated EV <b>1.00×</b></span></div>
         <div><h3>Chance for each card</h3><ul class="rp-odds">${odds}</ul><p class="hint">About ${sol(price / n)} SOL allocated per card on average. Per pack: ${chance(["rare", "epic", "legendary"])}% chance of a Rare or better, ${chance(["epic", "legendary"])}% Epic or better, ${chance(["legendary"])}% Legendary.</p></div>
