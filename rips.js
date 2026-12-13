@@ -64,13 +64,16 @@ const TRAITS = { momentum: ["Rising", "Stable", "Volatile"], volume: ["Low", "Me
 const DEMO_COINS = [["Mossy Moon", "MOSS"], ["Dewdrop", "DEW"], ["Bramble Bear", "BRMBL"], ["Fern Finance", "FERN"], ["Acorn Club", "ACORN"], ["Pollen Punk", "POLLN"], ["Canopy Cat", "CANPY"], ["Root Rocket", "ROOT"], ["Sprout Sloth", "SLOTH"], ["Petal Pup", "PETAL"], ["Moonbeam Maple", "MAPLE"], ["Lichen Lords", "LICHN"], ["Seedling Ape", "SEEDY"], ["Willow Whale", "WILLO"]].map(([name, symbol]) => ({ mint: null, name, symbol, img: "", demo: true }));
 
 // ---------- demo state (localStorage via D.store) ----------
-const def = () => ({ bal: START, spent: 0, packs: [], cards: [], sales: [], muted: false, lastSol: 0, pool: { sol: 0, rips: 0, spent: 0, back: 0, usd: 0, swaps: 0 } });
+const def = () => ({ bal: START, spent: 0, packs: [], cards: [], sales: [], muted: false, lastSol: 0, pool: { sol: 0, rips: 0, spent: 0, back: 0, usd: 0, swaps: 0 }, battles: [], bstat: { w: 0, l: 0, streak: 0, best: 0, net: 0 }, house: { in: 0, out: 0, rips: 0 } });
 const isCard = c => c && typeof c.id === "string" && c.rarity in RI && Number.isFinite(c.alloc) && typeof c.pull === "string" && c.traits;
 function load() {
   const s = D.store.get(KEY, null), d = def(); if (!s || typeof s !== "object") return d;
   return { bal: Number.isFinite(s.bal) ? Math.max(0, Math.round(s.bal)) : d.bal, spent: Number.isFinite(s.spent) ? Math.max(0, Math.round(s.spent)) : 0,
     packs: Array.isArray(s.packs) ? s.packs.filter(p => p && typeof p.id === "string" && Array.isArray(p.ids)) : [], cards: Array.isArray(s.cards) ? s.cards.filter(isCard) : [], sales: Array.isArray(s.sales) ? s.sales.filter(x => x && typeof x.id === "string" && Number.isFinite(x.proceeds)) : [], muted: !!s.muted, lastSol: Number.isFinite(s.lastSol) && s.lastSol > 0 ? s.lastSol : 0,
-    pool: ["sol", "rips", "spent", "back", "usd", "swaps"].reduce((o, k) => (o[k] = Number.isFinite(s.pool?.[k]) && s.pool[k] >= 0 ? s.pool[k] : 0, o), {}) };
+    pool: ["sol", "rips", "spent", "back", "usd", "swaps"].reduce((o, k) => (o[k] = Number.isFinite(s.pool?.[k]) && s.pool[k] >= 0 ? s.pool[k] : 0, o), {}),
+    battles: Array.isArray(s.battles) ? s.battles.filter(b => b && typeof b.id === "string").slice(0, 60) : [],
+    bstat: ["w", "l", "streak", "best", "net"].reduce((o, k) => (o[k] = Number.isFinite(s.bstat?.[k]) ? s.bstat[k] : 0, o), {}),
+    house: ["in", "out", "rips"].reduce((o, k) => (o[k] = Number.isFinite(s.house?.[k]) ? s.house[k] : 0, o), {}) };
 }
 let S = load();
 const setMuted = v => { S.muted = !!v; save(); if (D.sfx) D.sfx.enabled = !S.muted; };
@@ -148,65 +151,93 @@ function packStats(p) {
 const better = (a, b) => RI[b.rarity] - RI[a.rarity] || b.alloc - a.alloc || b.ts - a.ts;
 
 // ---------- sound (WebAudio synth, no assets) ----------
+// v2 engine: soft-clipped master bus, dark stereo reverb with pre-delay, ping-pong echo, FM bells, formant choir, brass stabs, risers and sub impacts.
 const Snd = (() => {
-  let ctx = null, master = null, rev = null, nb = null; const N = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568], PENT = [0, 2, 4, 7, 9];
-  const ir = (c, sec, pw) => { const n = Math.floor(c.sampleRate * sec), b = c.createBuffer(2, n, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const a = b.getChannelData(ch); for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, pw); } return b; };
+  let ctx = null, master = null, rev = null, echo = null, nb = null; const N = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568], PENT = [0, 2, 4, 7, 9];
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12), r1 = () => Math.random();
+  const ir = (c, sec, pw, pre) => { const n = Math.floor(c.sampleRate * sec), b = c.createBuffer(2, n, c.sampleRate), p = Math.floor(c.sampleRate * pre);
+    for (let ch = 0; ch < 2; ch++) { const a = b.getChannelData(ch); let lp = 0; for (let i = 0; i < n; i++) { const k = i / n; lp += ((r1() * 2 - 1) * Math.pow(1 - k, pw) - lp) * (.92 - .8 * k); a[i] = i < p ? 0 : lp * 2.2; } } return b; };
   const ac = () => { if (S.muted) return null;
-    try { if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = .9; const cp = ctx.createDynamicsCompressor(); master.connect(cp); cp.connect(ctx.destination);
-        rev = ctx.createConvolver(); rev.buffer = ir(ctx, 2.2, 2.4); const rg = ctx.createGain(); rg.gain.value = .6; rev.connect(rg); rg.connect(master); }
+    try { if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = .85;
+        const sh = ctx.createWaveShaper(), cv = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 512 - 1; cv[i] = Math.tanh(x * 1.7) / Math.tanh(1.7); } sh.curve = cv;
+        const cp = ctx.createDynamicsCompressor(); cp.threshold.value = -16; cp.knee.value = 14; cp.ratio.value = 5; cp.attack.value = .004; cp.release.value = .22; master.connect(sh); sh.connect(cp); cp.connect(ctx.destination);
+        rev = ctx.createConvolver(); rev.buffer = ir(ctx, 2.8, 2.2, .022); const rg = ctx.createGain(); rg.gain.value = .62; rev.connect(rg); rg.connect(master);
+        echo = ctx.createGain(); const dl = ctx.createDelay(1), fb = ctx.createGain(), lf = ctx.createBiquadFilter(); dl.delayTime.value = .21; fb.gain.value = .36; lf.type = "lowpass"; lf.frequency.value = 3400; echo.connect(dl); dl.connect(lf); lf.connect(fb); fb.connect(dl); lf.connect(master); lf.connect(rev); }
       if (ctx.state === "suspended") ctx.resume(); return ctx; } catch { return null; } };
-  const out = (node, send = .15) => { node.connect(master); if (send) { const g = ctx.createGain(); g.gain.value = send; node.connect(g); g.connect(rev); } };
+  const out = (node, send = .15, ec = 0) => { node.connect(master); if (send) { const g = ctx.createGain(); g.gain.value = send; node.connect(g); g.connect(rev); } if (ec) { const g = ctx.createGain(); g.gain.value = ec; node.connect(g); g.connect(echo); } };
   const pan = (c, v) => { if (!v || !c.createStereoPanner) return null; const p = c.createStereoPanner(); p.pan.value = v; return p; };
-  // o: at (delay s), type, v (peak gain), a (attack s), to (end freq), lp/lpTo (low-pass sweep), send (reverb amount), pan
+  const route = (c, g, o) => { const p = pan(c, o.pan); if (p) { g.connect(p); out(p, o.send, o.echo); } else out(g, o.send, o.echo); };
+  // o: at, type, v (peak), a (attack), to (end freq), lp/lpTo (low-pass sweep), send (reverb), echo, pan, detune, vib [rate Hz, depth cents]
   const tone = (f, d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0), os = c.createOscillator(), g = c.createGain(); let n = os;
     os.type = o.type || "sine"; os.frequency.setValueAtTime(f, t); if (o.to) os.frequency.exponentialRampToValueAtTime(o.to, t + d); if (o.detune && os.detune) os.detune.value = o.detune;
+    if (o.vib && os.detune) { const lf = c.createOscillator(), lg = c.createGain(); lf.frequency.value = o.vib[0]; lg.gain.value = o.vib[1]; lf.connect(lg); lg.connect(os.detune); lf.start(t); lf.stop(t + d + .05); }
     if (o.lp) { const lf = c.createBiquadFilter(); lf.type = "lowpass"; lf.frequency.setValueAtTime(o.lp, t); if (o.lpTo) lf.frequency.exponentialRampToValueAtTime(o.lpTo, t + d); n.connect(lf); n = lf; }
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.v || .12, t + (o.a || .01)); g.gain.exponentialRampToValueAtTime(0.0001, t + d); n.connect(g);
-    const p = pan(c, o.pan); if (p) { g.connect(p); out(p, o.send); } else out(g, o.send); os.start(t); os.stop(t + d + .05); };
-  // o: at, type (filter), f, to, q, v, a, swell (true = fade in instead of out), send, pan
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.v || .12, t + (o.a || .01)); g.gain.exponentialRampToValueAtTime(0.0001, t + d); n.connect(g); route(c, g, o); os.start(t); os.stop(t + d + .05); };
+  // o: at, type (filter), f, to, q, v, a, swell (fade in instead of out), send, echo, pan
   const noise = (d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0);
-    if (!nb) { const n = c.sampleRate * 2; nb = c.createBuffer(1, n, c.sampleRate); const a = nb.getChannelData(0); for (let i = 0; i < n; i++) a[i] = Math.random() * 2 - 1; }
+    if (!nb) { const n = c.sampleRate * 2; nb = c.createBuffer(1, n, c.sampleRate); const a = nb.getChannelData(0); for (let i = 0; i < n; i++) a[i] = r1() * 2 - 1; }
     const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = nb; f.type = o.type || "highpass"; f.Q.value = o.q || 1; f.frequency.setValueAtTime(o.f || 1800, t); if (o.to) f.frequency.exponentialRampToValueAtTime(o.to, t + d);
     const v = o.v || .2; g.gain.setValueAtTime(0.0001, t);
     if (o.swell) { g.gain.exponentialRampToValueAtTime(v, t + d * .9); g.gain.exponentialRampToValueAtTime(0.0001, t + d); } else { g.gain.exponentialRampToValueAtTime(v, t + (o.a || .002)); g.gain.exponentialRampToValueAtTime(0.0001, t + d); }
-    s.connect(f); f.connect(g); const p = pan(c, o.pan); if (p) { g.connect(p); out(p, o.send); } else out(g, o.send); s.start(t, Math.random() * 1.4); s.stop(t + d + .05); };
-  const sparkle = (n, t0, span, v = .035, oct = 2) => { for (let i = 0; i < n; i++) tone(N[PENT[i % 5] % 6] * oct * (i % 3 ? 1 : 2), .45, { at: t0 + Math.random() * span, v: v * (.6 + Math.random() * .8), pan: Math.random() * 1.6 - .8, send: .7 }); };
+    s.connect(f); f.connect(g); route(c, g, o); s.start(t, r1() * 1.4); s.stop(t + d + .05); };
+  // FM bell: inharmonic modulator that decays faster than the carrier gives a struck-metal shimmer
+  const bell = (f, d, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0), car = c.createOscillator(), mod = c.createOscillator(), mg = c.createGain(), g = c.createGain();
+    car.frequency.value = f; mod.frequency.value = f * (o.ratio || 3.5); mg.gain.setValueAtTime(f * (o.idx || 2.2), t); mg.gain.exponentialRampToValueAtTime(f * .02, t + d * .75); mod.connect(mg); mg.connect(car.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.v || .08, t + .004); g.gain.exponentialRampToValueAtTime(0.0001, t + d); car.connect(g); route(c, g, { send: .5, echo: .25, ...o });
+    car.start(t); mod.start(t); car.stop(t + d + .05); mod.stop(t + d + .05); };
+  // Formant choir: detuned saws through three vowel filters with vibrato and a slow swell
+  const choir = (freqs, d, v, o = {}) => { const c = ac(); if (!c) return; const t = c.currentTime + (o.at || 0), F = o.vowel === "o" ? [[500, 1], [900, .5], [2600, .12]] : [[800, 1], [1150, .55], [2900, .2]];
+    freqs.forEach((f, i) => { const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + (o.a || .35)); g.gain.setValueAtTime(v, t + d * .65); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      const lf = c.createOscillator(), lg = c.createGain(); lf.frequency.value = 5.2 + r1(); lg.gain.value = 9; lf.connect(lg); lf.start(t); lf.stop(t + d + .05); // one shared vibrato per voice
+      F.forEach(([fq, gn]) => { const bp = c.createBiquadFilter(), gg = c.createGain(); bp.type = "bandpass"; bp.frequency.value = fq; bp.Q.value = 7; gg.gain.value = gn; bp.connect(gg); gg.connect(g);
+        [-9, 8].forEach(dt2 => { const os = c.createOscillator(); os.type = "sawtooth"; os.frequency.value = f; os.detune.value = dt2 + i * 2; lg.connect(os.detune); os.connect(bp); os.start(t); os.stop(t + d + .05); }); });
+      route(c, g, { send: o.send ?? .8, pan: (i - (freqs.length - 1) / 2) * .22 }); }); };
+  const sparkle = (n, t0, span, v = .035, oct = 2) => { for (let i = 0; i < n; i++) bell(N[PENT[i % 5] % 6] * oct * (i % 3 ? 1 : 2), .6, { at: t0 + r1() * span, v: v * (.6 + r1() * .8), pan: r1() * 1.6 - .8, ratio: 2.76, idx: 1.1 }); };
   const pad = (freqs, d, v, o = {}) => freqs.forEach((f, i) => { tone(f, d, { type: "sine", v, a: o.a || .2, lp: o.lp || 3000, send: o.send ?? .6, at: o.at || 0, detune: (i % 2 ? 1 : -1) * 7 }); tone(f * 1.002, d, { type: "triangle", v: v * .6, a: o.a || .2, lp: o.lp || 3000, send: o.send ?? .6, at: o.at || 0 }); });
+  const impact = (v = .55, at = 0) => { tone(62, 1.5, { at, to: 22, v, a: .004, send: .2 }); tone(130, .6, { at, to: 44, type: "triangle", v: v * .55 }); noise(.07, { at, f: 4200, v: v * .9, send: .2 }); noise(.95, { at, type: "lowpass", f: 3400, to: 140, v: v * .75, send: .4 }); };
+  const riser = (d, v = .12, at = 0) => { noise(d, { at, type: "bandpass", f: 260, to: 9000, q: .8, v, swell: true, send: .45 }); tone(80, d, { at, to: 960, type: "sawtooth", v: v * .5, a: d * .85, lp: 400, lpTo: 6200, send: .3 }); tone(160, d, { at, to: 1920, type: "square", v: v * .18, a: d * .9, lp: 500, lpTo: 7000, send: .25 }); };
+  const arp = (notes, step, o = {}) => notes.forEach((f, i) => { bell(f, o.d || 1, { at: (o.at || 0) + i * step, v: o.v || .07, pan: ((i % 5) - 2) * .25, send: .7, echo: .35 }); });
   const safe = f => (...a) => { try { return f(...a); } catch (e) { console.warn("sound", e); } };
   const api = {
     unlock: ac,
-    whoosh: () => { noise(.55, { type: "bandpass", f: 220, to: 3600, q: .9, v: .2, swell: true, send: .35 }); tone(160, .45, { to: 720, v: .05, send: .3 }); },
-    // charge: rising synth swell, accelerating heartbeat, shimmer and crackles that get denser as the foil cracks
+    whoosh: () => { noise(.6, { type: "bandpass", f: 200, to: 4200, q: .9, v: .2, swell: true, send: .4 }); tone(150, .5, { to: 760, v: .05, send: .3 }); noise(.3, { at: .45, type: "bandpass", f: 3600, to: 900, v: .07, send: .4 }); },
+    // charge: riser with accelerating heartbeat, crackle that thickens as the foil strains, rising bell hints
     charge: () => {
-      tone(70, 1.15, { to: 310, type: "sawtooth", v: .07, a: .5, lp: 300, lpTo: 3200, send: .25 }); tone(140, 1.15, { to: 620, type: "square", v: .02, a: .6, lp: 400, lpTo: 4000, send: .2 });
-      [0, .3, .54, .74, .9, 1.03].forEach((t, i) => { tone(64, .22, { at: t, to: 36, v: .4 + i * .04, send: .1 }); noise(.08, { at: t, type: "lowpass", f: 400, v: .2 }); });
-      noise(1.15, { type: "highpass", f: 2500, to: 10000, v: .07, swell: true, send: .5 });
-      for (let i = 0; i < 22; i++) noise(.02 + Math.random() * .03, { at: .15 + Math.pow(i / 22, .65) * .95, type: "bandpass", f: 3000 + Math.random() * 6000, q: 2, v: .08 + Math.random() * .12, pan: Math.random() * 1.4 - .7 });
+      riser(1.15, .1); [0, .3, .54, .74, .9, 1.03].forEach((t, i) => { tone(60, .24, { at: t, to: 32, v: .46 + i * .04, send: .1 }); noise(.09, { at: t, type: "lowpass", f: 420, v: .22 }); });
+      for (let i = 0; i < 26; i++) noise(.02 + r1() * .03, { at: .12 + Math.pow(i / 26, .6) * 1, type: "bandpass", f: 3000 + r1() * 7000, q: 2.4, v: .07 + r1() * .12, pan: r1() * 1.4 - .7 });
+      [0, 2, 4].forEach((k, i) => bell(N[k] * 2, .5, { at: .5 + i * .18, v: .02 + i * .008, send: .8 }));
     },
-    // pack tear: sharp snap, ripping foil grains, low thump
-    rip: () => { noise(.05, { f: 5000, v: .5 }); for (let i = 0; i < 18; i++) noise(.025 + Math.random() * .035, { at: .01 + i * .03 + Math.random() * .015, f: 2200 + Math.random() * 6500, v: .12 + Math.random() * .2, pan: Math.random() - .5 });
-      noise(.6, { type: "bandpass", f: 1400, to: 8000, q: .8, v: .16, swell: true, send: .3 }); tone(140, .35, { to: 46, type: "sawtooth", v: .12, lp: 600, send: .1 }); },
-    // pack burst: sub boom, impact, air blast, sustained choir-like chord, sparkle shower, big reverb
+    // pack tear: sharp snap, crinkling foil grains, a stereo sweep and a low thump
+    rip: () => { noise(.05, { f: 5200, v: .55 }); for (let i = 0; i < 24; i++) noise(.02 + r1() * .04, { at: .01 + i * .026 + r1() * .014, type: "bandpass", f: 2200 + r1() * 7000, q: 1.2, v: .1 + r1() * .2, pan: -.8 + i * .07 });
+      noise(.65, { type: "bandpass", f: 1400, to: 9000, q: .8, v: .15, swell: true, send: .3 }); tone(150, .35, { to: 44, type: "sawtooth", v: .13, lp: 600, send: .1 }); },
+    // pack burst: sub drop, crack, air blast, choir chord, bell shower with echo tail
     burst: () => {
-      tone(68, 1.5, { to: 24, v: .6, a: .004, send: .2 }); tone(150, .7, { to: 48, type: "triangle", v: .3 }); noise(.95, { type: "lowpass", f: 3200, to: 160, v: .45, send: .35 });
-      noise(.07, { f: 4500, v: .6, send: .2 }); noise(.9, { type: "bandpass", f: 350, to: 13000, q: .7, v: .34, send: .55 });
-      pad([261.63, 329.63, 392, 523.25, 783.99], 2, .05, { a: .3, at: .06 }); pad([130.81], 2.2, .09, { a: .15, lp: 900, send: .3 });
-      sparkle(16, .1, 1.2, .04, 2);
+      impact(.62); noise(.9, { type: "bandpass", f: 350, to: 13000, q: .7, v: .3, send: .55 });
+      choir([130.81, 196, 261.63, 329.63, 392], 2.6, .018, { at: .05, a: .25 }); pad([261.63, 329.63, 392, 523.25, 783.99], 2.1, .04, { a: .3, at: .06 });
+      arp([N[0], N[1], N[2], N[3], N[4], N[5]], .055, { at: .08, v: .06, d: 1.3 }); sparkle(14, .15, 1.3, .04, 2);
     },
-    flip: () => { noise(.12, { type: "bandpass", f: 1500, to: 4200, v: .09, swell: true }); tone(980, .06, { type: "triangle", v: .05 }); },
-    // card foil tear: line unzips left to right with a rising pitch, then a pop and flap flutter
-    tear: () => { for (let i = 0; i < 16; i++) noise(.022 + Math.random() * .025, { at: i * .02 + Math.random() * .008, type: "bandpass", f: 1800 + i * 260 + Math.random() * 900, q: 1.6, v: .15 + Math.random() * .15, pan: -.6 + i * .08 });
-      noise(.34, { type: "bandpass", f: 900, to: 5200, q: .9, v: .12, swell: true }); noise(.04, { at: .33, f: 5200, v: .4 }); noise(.3, { at: .36, type: "bandpass", f: 700, to: 300, v: .1, send: .2 }); tone(120, .2, { at: .33, to: 55, v: .14 }); },
+    flip: () => { noise(.14, { type: "bandpass", f: 1500, to: 4800, v: .1, swell: true }); tone(980, .06, { type: "triangle", v: .05 }); bell(1760, .22, { v: .018, send: .4 }); },
+    // card foil tear: line unzips with rising pitch, then a pop and flap flutter
+    tear: () => { for (let i = 0; i < 18; i++) noise(.022 + r1() * .025, { at: i * .02 + r1() * .008, type: "bandpass", f: 1800 + i * 260 + r1() * 900, q: 1.6, v: .15 + r1() * .15, pan: -.7 + i * .08 });
+      noise(.34, { type: "bandpass", f: 900, to: 5200, q: .9, v: .12, swell: true }); noise(.04, { at: .33, f: 5200, v: .4 }); noise(.3, { at: .36, type: "bandpass", f: 700, to: 300, v: .1, send: .2 }); tone(120, .2, { at: .33, to: 55, v: .15 }); },
     reveal(ri) {
-      if (ri === 0) { tone(N[0], .3, { v: .08, send: .3 }); return; }
-      if (ri === 1) { tone(N[0], .28, { v: .09, send: .4 }); tone(N[1], .4, { at: .08, v: .09, send: .5 }); sparkle(3, .1, .3, .03); return; }
-      if (ri === 2) { noise(.3, { type: "highpass", f: 3000, to: 9000, v: .12, swell: true, send: .4 }); [0, 1, 2, 3].forEach(i => tone(N[i], .8, { at: .2 + i * .075, type: "triangle", v: .1, send: .6, pan: (i - 1.5) * .3 })); pad([392, 523.25, 659.25], 1.2, .035, { at: .25 }); sparkle(6, .35, .6, .035); return; }
-      if (ri === 3) { noise(.05, { f: 6000, v: .5 }); noise(.07, { at: .13, f: 5000, v: .4 }); tone(98, 1.2, { to: 34, v: .42, send: .2 }); noise(1, { type: "lowpass", f: 500, to: 120, v: .35, send: .4 });
-        pad([196, 233.08, 293.66, 392, 466.16], 1.8, .045, { at: .1, a: .12 }); [0, 1, 2, 3, 4].forEach(i => tone(N[i] * 1.0, .7, { at: .18 + i * .06, type: "sawtooth", v: .035, lp: 3500, send: .7 })); sparkle(10, .3, .9, .04); return; }
-      noise(.5, { type: "highpass", f: 4000, to: 12000, v: .3, swell: true, send: .5 }); tone(58, 2, { to: 20, v: .65, a: .006, send: .25 }); noise(1.2, { type: "lowpass", f: 3000, to: 140, v: .5, send: .4 });
-      pad([130.81, 196, 261.63, 329.63, 392, 523.25], 2.8, .06, { at: .04, a: .1, lp: 2400 }); [0, 1, 2, 3, 4].forEach(i => tone(130.81 * [1, 1.5, 2, 2.52, 3][i], 2.4, { at: .02 + i * .015, type: "sawtooth", v: .035, a: .06, lp: 1800, lpTo: 900, send: .5 }));
-      [N[3], N[4], N[5], N[3] * 2].forEach((f, i) => tone(f, 2.2, { at: .35 + i * .12, v: .06, send: .8 })); sparkle(26, .3, 2.2, .045, 2);
-    }
+      if (ri === 0) { bell(N[0], .5, { v: .07 }); return; }
+      if (ri === 1) { bell(N[0], .5, { v: .08 }); bell(N[1], .7, { at: .08, v: .08 }); sparkle(3, .1, .3, .03); return; }
+      if (ri === 2) { noise(.32, { type: "highpass", f: 3000, to: 9000, v: .12, swell: true, send: .4 }); arp([N[0], N[1], N[2], N[3]], .075, { at: .2, v: .08, d: 1 }); pad([392, 523.25, 659.25], 1.3, .035, { at: .25 }); sparkle(7, .35, .6, .035); return; }
+      if (ri === 3) { noise(.05, { f: 6000, v: .5 }); noise(.07, { at: .13, f: 5000, v: .4 }); impact(.45); choir([196, 233.08, 293.66, 392], 1.9, .016, { at: .08, a: .18 });
+        [0, 3, 7, 12].forEach((s, i) => tone(hz(55 + s), .8, { at: .1, type: "sawtooth", v: .035, lp: 3800, lpTo: 900, send: .6, detune: i * 4 })); arp([N[1], N[2], N[3], N[4], N[3]], .07, { at: .22, v: .06 }); sparkle(11, .3, .9, .04); return; }
+      riser(.5, .16); impact(.75, .5); choir([130.81, 196, 261.63, 329.63, 392, 523.25], 3.4, .02, { at: .5, a: .4 }); pad([130.81, 196, 261.63, 329.63, 392, 523.25], 3, .055, { at: .52, a: .1, lp: 2400 });
+      [0, 4, 7, 12, 16].forEach((s, i) => tone(hz(48 + s), 2.4, { at: .52 + i * .015, type: "sawtooth", v: .035, a: .06, lp: 2000, lpTo: 800, send: .5 }));
+      arp([N[3], N[4], N[5], N[3] * 2, N[4] * 2, N[5] * 2], .1, { at: .9, v: .075, d: 2 }); sparkle(30, .8, 2.4, .045, 2); noise(1.4, { at: .5, type: "highpass", f: 5000, v: .06, send: .7 });
+    },
+    // battle sounds
+    tick: () => { tone(1500, .05, { type: "triangle", v: .05 }); },
+    count: n => { if (n > 0) { tone(440, .22, { type: "square", v: .05, lp: 2000, send: .3 }); bell(880, .3, { v: .05 }); } else { impact(.5); tone(880, .5, { type: "square", v: .06, lp: 3000, send: .4 }); arp([N[0], N[2], N[3]], .05, { v: .07 }); } },
+    vs: () => { impact(.55); noise(.5, { type: "bandpass", f: 700, to: 7000, q: .8, v: .18, swell: true }); choir([98, 146.83], 1.6, .018, { vowel: "o", a: .2 }); },
+    tally: (k = 0) => { bell(N[PENT[k % 5] % 6] * (1 + Math.floor(k / 5) * .5), .25, { v: .035, send: .3 }); },
+    win: () => { impact(.6); choir([196, 261.63, 329.63, 392, 523.25], 3, .02, { at: .05, a: .25 }); arp([N[0], N[1], N[2], N[3], N[4], N[5], N[3] * 2], .09, { at: .15, v: .08, d: 1.6 }); sparkle(24, .4, 2.2, .04, 2); },
+    lose: () => { tone(220, 1.1, { to: 110, type: "sawtooth", v: .06, lp: 900, lpTo: 220, send: .5 }); [0, -3, -7].forEach((s, i) => bell(hz(64 + s), 1.4, { at: .1 + i * .22, v: .05, ratio: 2.1, idx: 1.4 })); noise(.8, { type: "lowpass", f: 900, to: 90, v: .12, send: .4 }); },
+    coins: (n = 10, at = 0) => { for (let i = 0; i < n; i++) bell(2300 + r1() * 1900, .35, { at: at + i * .055 + r1() * .03, v: .035, ratio: 2.76, idx: 1.2, pan: r1() * 1.6 - .8, echo: .3 }); }
   };
   Object.keys(api).forEach(k => { api[k] = safe(api[k]); });
   return api;
@@ -528,7 +559,7 @@ function openPull(pull, mode) {
     mk("rp-pillar", `${col}left:${x}px;top:${y}px`, "", 1400);
     for (let i = 0; i < (ri === 2 ? 2 : 3); i++) mk("rp-shock", `${col}left:${x}px;top:${y}px;animation-delay:${i * .17}s`, "", 1800);
     mk("rp-emblem", `${col}left:${x}px;top:${Math.max(96, y - ch * .66)}px`, `<span class="rp-halo"></span><span class="rp-halo h2"></span><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${GEM[ri]}</svg><b>${R.n}</b>`, 2400);
-    if (ri >= 3) { el.classList.add("cine"); mk("rp-bar t", "", "", 2400); mk("rp-bar b", "", "", 2400); setTimeout(() => el.classList.remove("cine"), 2300); fx.burst(x, y, R.c, 70, { sp: 12, g: .05 }); }
+    if (ri >= 3) { el.classList.add("cine"); mk("rp-lbx t", "", "", 2400); mk("rp-lbx b", "", "", 2400); setTimeout(() => el.classList.remove("cine"), 2300); fx.burst(x, y, R.c, 70, { sp: 12, g: .05 }); }
     if (ri === 4) { mk("rp-flare", `${col}top:${y}px`, "", 1500); mk("rp-glowfloor", `${col}`, "", 2400); }
   }
   function celebrate(c, node) {
@@ -623,15 +654,21 @@ document.addEventListener("pointermove", e => {
 });
 document.addEventListener("pointerout", e => { const hp = e.target.closest?.(".rp-hero"); if (hp && !hp.contains(e.relatedTarget)) { const ph = hp.querySelector(".pk-photo.hero"); ph?.style.removeProperty("--rx"); ph?.style.removeProperty("--ry"); } const rc = e.target.closest?.(".rc"); if (rc && !rc.contains(e.relatedTarget)) ["--rx", "--ry"].forEach(k => rc.style.removeProperty(k)); });
 
+// ---------- shared surface for battles.js (lazy-loaded) ----------
+const RipsCore = window.RipsCore = {
+  get S() { return S; }, save, changed, Snd, PACKS, RARITY, RI, SPROUT, PX, ripsPx, refreshPx, pool, cardHTML, packImg, makeFx, openModal, closeModal, closeModals, confirmBox,
+  sol, usd2, amt, gem, dt, sleep, reduced, hex, rnd, setMuted, packOf
+};
+
 // ---------- views ----------
 const walletHTML = () => `<div class="rp-wal"><div class="rp-bal" title="Simulated balance. No real funds."><span>Demo balance</span><b>${sol(S.bal)} <small>SOL</small></b>${PX.sol > 0 ? `<small class="rp-usd">≈ ${usd2(S.bal / 1e6 * PX.sol)}</small>` : ""}</div>
   <div class="rp-bal" title="${PX.live ? "Live $RIPS price" : "Simulated $RIPS price until the coin launches"}"><span>$RIPS${PX.live ? "" : " (sim.)"}</span><b>${D.price(ripsPx())}</b></div>
   <button class="btn sm" data-r="top">+ 1 demo SOL</button><button class="btn sm" data-r="mute" aria-pressed="${!S.muted}">${S.muted ? "Sound off" : "Sound on"}</button><button class="btn sm danger" data-r="reset">Reset demo</button></div>`;
-const TABS = [["packs", "Packs", "#/rips"], ["collection", "My collection", "#/rips/collection"], ["history", "Pack history", "#/rips/history"]];
+const TABS = [["packs", "Packs", "#/rips"], ["collection", "My collection", "#/rips/collection"], ["battles", "Battles", "#/rips/battles"], ["history", "Pack history", "#/rips/history"]];
 const empty = (t, x, a = "") => `<div class="empty rp-empty"><div class="rp-empty-art">${packImg(PACKS[0])}</div><b>${t}</b><p>${x}</p>${a}</div>`;
 
 V.rips = (root, r) => {
-  const tab = ["collection", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
+  const tab = ["collection", "battles", "history"].includes(r.parts[1]) ? r.parts[1] : "packs";
   let sel = PACKS[0], F = { rar: "all", q: "", sort: "new", group: true, st: "all" }, prevT = 0;
   root.innerHTML = `<div class="rp-demo-bar" role="note"><b>Demo mode</b><span>Simulated SOL and $RIPS only. Prices are live where available. No wallet, no real purchases, no transactions.</span></div>
     <header class="rp-head"><div><h1>SAPLING RIPS</h1><p>Rip packs. Discover tokens. Build your collection.</p></div><div id="rp-wal"></div></header>
@@ -699,7 +736,13 @@ V.rips = (root, r) => {
       <span class="rp-h-meta"><b class="rp-h-best">${gem(RI[h.best] ?? 0)}${R.n}</b><small>best pull</small></span><span class="rp-h-meta"><b>${sol(h.total)} SOL</b><small>allocated</small></span><span class="rp-h-meta"><b>${esc(dt(h.ts))}</b><small>opened</small></span>
       <button class="btn sm" data-hist="${esc(h.id)}">View pull</button></li>`; }).join("")}</ul>`;
   }
-  const paint = () => { paintWallet(); (tab === "packs" ? packsView : tab === "collection" ? collectionView : historyView)(); };
+  let bt = null;
+  function battlesView() {
+    if (window.RipsBattles) { bt ||= window.RipsBattles.mount(body); bt.paint(); return; }
+    body.innerHTML = U.spin("Loading battles…");
+    D.lazy("battles.js").then(() => { if (alive && tab === "battles") battlesView(); }).catch(() => { if (alive) body.innerHTML = empty("Couldn't load battles", "Check your connection and reload the page.", `<a class="btn primary" href="#/rips/battles">Try again</a>`); });
+  }
+  const paint = () => { paintWallet(); (tab === "packs" ? packsView : tab === "collection" ? collectionView : tab === "battles" ? battlesView : historyView)(); };
   const refresh = () => { if (ov) { paintWallet(); return; } paint(); }; // don't repaint the page while a pack is opening
   subs.add(refresh); paint(); if (tab === "packs") warm(sel);
   let alive = true;
@@ -726,6 +769,6 @@ V.rips = (root, r) => {
   root.addEventListener("click", onClick);
   root.addEventListener("input", e => { if (e.target.id === "rp-q") { F.q = e.target.value; paintGrid(); } });
   root.addEventListener("change", e => { if (e.target.id === "rp-st") { F.st = e.target.value; paintGrid(); } if (e.target.id === "rp-sort") { F.sort = e.target.value; paintGrid(); } if (e.target.id === "rp-grp") { F.group = e.target.checked; paintGrid(); } });
-  return () => { alive = false; clearInterval(tm); subs.delete(refresh); closeOverlay(); closeModals(); };
+  return () => { alive = false; clearInterval(tm); subs.delete(refresh); bt?.destroy(); closeOverlay(); closeModals(); };
 };
 })();

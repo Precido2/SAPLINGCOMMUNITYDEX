@@ -97,6 +97,19 @@ Independent community project, not affiliated with Sapling Technologies, the Zca
 
 `rips.js` (lazy-loaded) and `rips.css` add a trading-card style pack-opening game built around our own coin, **$RIPS**. **Everything is simulated**: pretend SOL, pretend swaps, no wallet connection, no signatures and no on-chain transactions. The only network reads are public prices (SOL, $RIPS once it has a mint, and the pulled coins) through the app's existing Jupiter price helper; the module never imports or calls the wallet or RPC code. It also reads the coin list the app already loaded (names, tickers, mints, logos) and falls back to original sample coins when that list is small.
 
+### Battles (demo only)
+
+`battles.js` (lazy-loaded from the Battles tab) adds 1v1 pack battles against a test bot. Same rules as the rest of Rips: simulated SOL, no wallet, no transactions.
+
+1. Both players buy the same pack (1, 3 or 5 rounds). Both entries swap SOL to $RIPS and go to the House.
+2. Every card from both sides is valued, then sold. **The winner is paid 90% of all the value pulled; the House keeps 10%.** Expected value of a pack is its price, so a player's expected return is about -10% and the House edge is about 10%.
+3. **Classic** (highest total wins) or **Underdog** (lowest total wins). Equal totals go to up to 3 free sudden-death packs, then a draw refunds both entries.
+4. **Fair play**: each pack is drawn from `sha256(serverSeed:clientSeed:nonce:side:round)` with the server-seed hash committed first. "Verify" on any past battle re-derives every card. In this demo the seeds are made in the browser, so it shows the scheme; real entries need the House to publish the commit before a player joins.
+5. **Test bots** use the identical odds and code path as the player; their personas are cosmetic. The **Test lab** runs 200 or 1,000 instant battles (nothing saved) to check win rate, House edge and payouts.
+6. A **House ledger** tracks entries in, payouts out and $RIPS sent. Player-vs-player needs a server to match people and hold entries, so it is shown as "soon".
+
+Battle card values are more top-heavy than normal pulls (see `VW` in `battles.js`), normalised so one card is worth price / cards on average. State is saved in the same `dex.rips` key (`battles`, `bstat`, `house`).
+
 ### $RIPS pack economy
 
 Every pack runs the same flow, shown live while it opens, on the Packs page and in the receipt after each pull:
